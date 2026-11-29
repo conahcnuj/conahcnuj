@@ -14,11 +14,7 @@
 
 set -euo pipefail
 : "${CONAHCNUJ_TEST_MODE:=0}"
-: "${TEST_MODE:=${CONAHCNUJ_TEST_MODE}}"
-if [[ "${TEST_MODE}" == "1" ]]; then
-  CONAHCNUJ_TEST_MODE=1
-fi
-export CONAHCNUJ_TEST_MODE TEST_MODE
+export CONAHCNUJ_TEST_MODE
 if [[ "${CONAHCNUJ_TEST_MODE}" == "1" ]]; then
   : "${GH_API_TEST_MODE:=1}"
   export GH_API_TEST_MODE
