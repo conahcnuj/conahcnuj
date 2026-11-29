@@ -76,9 +76,14 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Offline-test flag. In test mode the GH_API / OPENCODE mock flags default on
 # too, so a single flag is enough to run the whole driver offline; an
-# explicit 0 on either still wins.
+# explicit 0 on either still wins. Accept both CONAHCNUJ_TEST_MODE (canonical)
+# and the legacy TEST_MODE alias.
 : "${CONAHCNUJ_TEST_MODE:=0}"
-export CONAHCNUJ_TEST_MODE
+: "${TEST_MODE:=${CONAHCNUJ_TEST_MODE}}"
+if [[ "${TEST_MODE}" == "1" ]]; then
+  CONAHCNUJ_TEST_MODE=1
+fi
+export CONAHCNUJ_TEST_MODE TEST_MODE
 if [[ "${CONAHCNUJ_TEST_MODE}" == "1" ]]; then
   : "${GH_API_TEST_MODE:=1}"
   : "${OPENCODE_TEST_MODE:=1}"
@@ -594,6 +599,7 @@ commit_changes() {
   git add -A
   apply_driver_commit_model
   if [[ "${CONAHCNUJ_TEST_MODE}" == "1" ]]; then
+    git config commit.gpgsign false
     if [[ -n "${CONAHCNUJ_COMMIT_MODEL:-}" ]] && ! printf '%s\n' "${message}" | grep -qiE '^[[:space:]]*co-authored-by:'; then
       git -c commit.gpgsign=false commit -q -m "${message}" -m "Co-Authored-By: ${CONAHCNUJ_COMMIT_MODEL}" 2>/dev/null || echo "WARNING: nothing to commit (test mode)" >&2
     else
@@ -629,6 +635,7 @@ remove_empty_todo() {
   rm -f TODO.jsonl
   git add -A -- TODO.jsonl >/dev/null 2>&1 || true
   if [[ "${CONAHCNUJ_TEST_MODE}" == "1" ]]; then
+    git config commit.gpgsign false
     git -c commit.gpgsign=false commit -q -m "Remove empty TODO.jsonl before hand-off" 2>/dev/null || true
     return 0
   fi
@@ -2331,6 +2338,7 @@ start_issue() {
     INITIAL_TODO_CONTENT="$(cat TODO.jsonl)"
     git add -A -- TODO.jsonl >/dev/null 2>&1 || true
     if [[ "${CONAHCNUJ_TEST_MODE}" == "1" ]]; then
+      git config commit.gpgsign false
       git -c commit.gpgsign=false commit -q -m "Initial commit" 2>/dev/null || true
     else
       bash "${HERE}/../gh-app/api-commit.sh" -m "Initial commit" >/dev/null 2>&1 || echo "WARNING: could not create the initial commit; continuing." >&2
@@ -2543,7 +2551,7 @@ main() {
   run_log_start
 
   if [[ "${CONAHCNUJ_TEST_MODE}" != "1" ]]; then
-    bash "${HERE}/../gh-app/setup-git.sh" || echo "WARNING: setup-git.sh failed; continuing." >&2
+    bash "${HERE}/../gh-app/setup-git.sh"
   fi
 
   local issue is_pr
