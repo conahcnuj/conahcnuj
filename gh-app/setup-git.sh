@@ -32,25 +32,42 @@ HELPER_CMD="!\"${BASH_EXE}\" \"${HELPER//\\//}\""
 API_COMMIT_CMD="!\"${BASH_EXE}\" \"${API_COMMIT//\\//}\""
 
 SCOPE="--local"
-# Detect a usable git work tree by asking git itself, not by looking for a
-# `.git` directory: a stray/empty `.git` directory, a worktree whose gitdir
-# points elsewhere, or a run from a subdirectory of a repository can all make
-# the filesystem check disagree with git, which previously left SCOPE at
-# `--local` outside a repository and crashed with
-# "fatal: --local can only be used inside a git repository" (exit 128).
-if ! git rev-parse --git-dir >/dev/null 2>&1; then
-  echo "WARNING: not inside a git repository; applying to --global instead." >&2
+# A `--local` write only succeeds when git considers the current directory to
+# be inside a usable, writable repository. `git rev-parse --git-dir` alone is
+# not a sufficient test for that (e.g. a dubious-ownership repository, or a
+# GIT_DIR pointing at a read-only gitdir), and left SCOPE at `--local` in
+# those cases, crashing with "fatal: --local can only be used inside a git
+# repository" (exit 128). Probe the actual capability we need -- a successful
+# `git config --local` -- and fall back to `--global` whenever that probe
+# fails. A helper below also retries each individual write against `--global`
+# if a local write fails mid-way, so one bad setting can never abort the run.
+if ! git config --local --list >/dev/null 2>&1; then
+  echo "WARNING: not inside a writable git repository; applying to --global instead." >&2
   SCOPE="--global"
 fi
 
-git config "${SCOPE}" user.name "${BOT_NAME}"
-git config "${SCOPE}" user.email "${BOT_EMAIL}"
-git config "${SCOPE}" credential.helper "${HELPER_CMD}"
-git config "${SCOPE}" commit.gpgsign false
+# Write a setting, falling back to --global when a --local write is rejected
+# (dubious ownership, permission denied, ...). Never let a single rejected
+# write abort the run under `set -e`.
+git_config_write() {
+  if git config "$@" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [[ "${1:-}" == "--local" ]]; then
+    shift
+    git config --global "$@" >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+
+git_config_write "${SCOPE}" user.name "${BOT_NAME}"
+git_config_write "${SCOPE}" user.email "${BOT_EMAIL}"
+git_config_write "${SCOPE}" credential.helper "${HELPER_CMD}"
+git_config_write "${SCOPE}" commit.gpgsign false
 # `git vc` is the verified-commit alias (see plugins/gh-app-token.ts). Mirror it
 # into the (local or global) git config so it is available in every shell,
 # not only inside an opencode session whose plugin injects it via GIT_CONFIG_*.
-git config "${SCOPE}" alias.vc "${API_COMMIT_CMD}"
+git_config_write "${SCOPE}" alias.vc "${API_COMMIT_CMD}"
 
 if [[ "${CONAHCNUJ_SETUP_GIT_VERBOSE:-0}" == "1" ]]; then
   echo "Configured (${SCOPE}):"
