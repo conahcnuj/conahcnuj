@@ -40,14 +40,17 @@ HELPER_CMD="!\"${BASH_EXE}\" \"${HELPER//\\//}\""
 API_COMMIT_CMD="!\"${BASH_EXE}\" \"${API_COMMIT//\\//}\""
 
 # `git config --local` is only valid inside a usable, writable git repository.
-# Detect that by probing the actual capability we need rather than by looking
-# for a `.git` entry or calling `git rev-parse`: a stray/empty `.git` directory,
-# a repository with dubious ownership, a read-only gitdir, or a worktree whose
-# gitdir points elsewhere can all make the cheaper checks disagree with git, and
-# previously left SCOPE at `--local` outside a repository, crashing with
-# "fatal: --local can only be used inside a git repository" (exit 128).
+# Detect that by asking git itself rather than looking for a `.git` entry: a
+# stray/empty `.git` directory, a repository with dubious ownership, a read-only
+# gitdir, or a worktree whose gitdir points elsewhere can all make a filesystem
+# check disagree with git, which previously left SCOPE at `--local` outside a
+# repository and crashed with "fatal: --local can only be used inside a git
+# repository" (exit 128). We require both a resolvable gitdir (the base
+# branch's check) and a readable local config (the stricter capability probe),
+# so a repository that rev-parse accepts but whose config cannot be read still
+# falls back to --global instead of crashing later.
 SCOPE="--local"
-if ! git config --local --list >/dev/null 2>&1; then
+if ! git rev-parse --git-dir >/dev/null 2>&1 || ! git config --local --list >/dev/null 2>&1; then
   echo "WARNING: not inside a writable git repository; applying to --global instead." >&2
   SCOPE="--global"
 fi
