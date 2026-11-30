@@ -39,19 +39,15 @@ BASH_EXE="${BASH_EXE:-C:/Program Files/Git/bin/bash.exe}"
 HELPER_CMD="!\"${BASH_EXE}\" \"${HELPER//\\//}\""
 API_COMMIT_CMD="!\"${BASH_EXE}\" \"${API_COMMIT//\\//}\""
 
-# `git config --local` is only valid inside a usable, writable git repository.
-# Detect that by asking git itself rather than looking for a `.git` entry: a
-# stray/empty `.git` directory, a repository with dubious ownership, a read-only
-# gitdir, or a worktree whose gitdir points elsewhere can all make a filesystem
-# check disagree with git, which previously left SCOPE at `--local` outside a
-# repository and crashed with "fatal: --local can only be used inside a git
-# repository" (exit 128). We require both a resolvable gitdir (the base
-# branch's check) and a readable local config (the stricter capability probe),
-# so a repository that rev-parse accepts but whose config cannot be read still
-# falls back to --global instead of crashing later.
+# `git config --local` is only valid inside a git repository. Detect that by
+# asking git itself rather than looking for a `.git` entry: a stray/empty
+# `.git` directory, a worktree whose gitdir points elsewhere, or dubious
+# ownership can all make a filesystem check disagree with git, which previously
+# left SCOPE at `--local` outside a repository and crashed with
+# "fatal: --local can only be used inside a git repository" (exit 128).
 SCOPE="--local"
-if ! git rev-parse --git-dir >/dev/null 2>&1 || ! git config --local --list >/dev/null 2>&1; then
-  echo "WARNING: not inside a writable git repository; applying to --global instead." >&2
+if ! git rev-parse --git-dir >/dev/null 2>&1; then
+  echo "WARNING: not inside a git repository; applying to --global instead." >&2
   SCOPE="--global"
 fi
 
@@ -60,10 +56,15 @@ fi
 # Global writes use GIT_DIR=/dev/null so git does not try to resolve a broken
 # `.git` entry in the caller's current directory.
 git_config_write() {
+  local scope="${1:-}"
+  if [[ "${scope}" == "--global" ]]; then
+    GIT_DIR=/dev/null git config "$@" >/dev/null 2>&1 || true
+    return 0
+  fi
   if git config "$@" >/dev/null 2>&1; then
     return 0
   fi
-  if [[ "${1:-}" == "--local" ]]; then
+  if [[ "${scope}" == "--local" ]]; then
     shift
     GIT_DIR=/dev/null git config --global "$@" >/dev/null 2>&1 || true
   fi
