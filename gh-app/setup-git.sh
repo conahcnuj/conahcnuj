@@ -43,34 +43,31 @@ BASH_EXE="${BASH_EXE:-C:/Program Files/Git/bin/bash.exe}"
 HELPER_CMD="!\"${BASH_EXE}\" \"${HELPER//\\//}\""
 API_COMMIT_CMD="!\"${BASH_EXE}\" \"${API_COMMIT//\\//}\""
 
-# Determine whether we are inside a usable git repository by asking git itself,
-# using --absolute-git-dir so we get a concrete config file path instead of
-# relying on the --local flag (which fatals with
-# "fatal: --local can only be used inside a git repository" outside a repo).
-# We never pass --local to git config; local writes go through --file.
+# Detect a usable git repository by asking git itself (not by looking for a
+# `.git` directory): a stray/empty `.git` directory, a worktree whose gitdir
+# points elsewhere, or a run from a subdirectory can all make a filesystem
+# check disagree with git. Outside a repository we fall back to --global.
+# We never rely on the --local flag for detection; it is only used after a
+# successful rev-parse, so it cannot trigger the
+# "fatal: --local can only be used inside a git repository" crash.
 SCOPE="--global"
-LOCAL_CONFIG=""
-GIT_DIR_ABS=""
-if GIT_DIR_ABS="$(git rev-parse --absolute-git-dir 2>/dev/null)" \
-   && [[ -n "${GIT_DIR_ABS}" && -d "${GIT_DIR_ABS}" ]]; then
+if git rev-parse --git-dir >/dev/null 2>&1; then
   SCOPE="--local"
-  LOCAL_CONFIG="${GIT_DIR_ABS}/config"
 fi
 
 if [[ "${SCOPE}" == "--global" ]]; then
   echo "WARNING: not inside a git repository; applying to --global instead." >&2
 fi
 
-# Write one setting. Local writes use --file against the repository's own
-# config (never the --local flag), so they cannot crash with the
-# "--local can only be used inside a git repository" fatal. A rejected local
+# Write one setting. Local writes use `git config --local`, which lets git
+# resolve the correct config file (including worktrees). A rejected local
 # write (dubious ownership, permission denied, ...) falls back to --global
 # instead of aborting the run under set -e. Global writes use GIT_DIR=/dev/null
 # so git does not try to resolve a broken `.git` entry in the caller's
 # current directory.
 git_config_write() {
   if [[ "${SCOPE}" == "--local" ]]; then
-    if git config --file "${LOCAL_CONFIG}" "$@" >/dev/null 2>&1; then
+    if git config --local "$@" >/dev/null 2>&1; then
       return 0
     fi
   fi
@@ -89,11 +86,7 @@ git_config_write alias.vc "${API_COMMIT_CMD}"
 
 if [[ "${CONAHCNUJ_SETUP_GIT_VERBOSE:-0}" == "1" ]]; then
   echo "Configured (${SCOPE}):"
-  if [[ "${SCOPE}" == "--local" ]]; then
-    git config --file "${LOCAL_CONFIG}" --get-regexp "^(user\.(name|email)|credential\.helper|commit\.gpgsign|alias\.vc)$" 2>/dev/null || true
-  else
-    GIT_DIR=/dev/null git config --global --get-regexp "^(user\.(name|email)|credential\.helper|commit\.gpgsign|alias\.vc)$" 2>/dev/null || true
-  fi
+  git config "${SCOPE}" --get-regexp "^(user\.(name|email)|credential\.helper|commit\.gpgsign|alias\.vc)$" 2>/dev/null || true
   echo
   echo "Test with: git ls-remote https://github.com/<owner>/<repo>.git HEAD"
 fi
