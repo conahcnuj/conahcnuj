@@ -74,12 +74,18 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Offline-test flag. A single flag selects offline mode; the mock flags for the
-# GitHub API (lib/gh-api.sh) and opencode (lib/opencode.sh) default on with it,
-# and an explicit 0 on either still wins. Each library owns its own mock flag,
-# so this script only normalises and exports the umbrella flag.
+# One flag puts the whole driver offline. Each library keeps its own mock flag
+# so it can be exercised on its own, and so a test can opt out of one mock while
+# the rest stay offline. Translate the umbrella flag into those flags exactly
+# once, here; an explicitly set library flag always wins. Libraries then only
+# ever check their own flag (no second, implicit umbrella check).
 : "${CONAHCNUJ_TEST_MODE:=0}"
 export CONAHCNUJ_TEST_MODE
+if [[ "${CONAHCNUJ_TEST_MODE}" == "1" ]]; then
+  : "${GH_API_TEST_MODE:=1}"
+  : "${OPENCODE_TEST_MODE:=1}"
+  export GH_API_TEST_MODE OPENCODE_TEST_MODE
+fi
 # In GitHub Actions (or with an explicit opt-in) the run ends as soon as the
 # PR has been handed to the reviewer: waiting for a human approval is not
 # realistic in CI, and the pull_request_review trigger starts the next run.
