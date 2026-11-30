@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Configure git to operate as the GitHub App.
+# Configure the current git repository to operate as the GitHub App.
 # Settings (APP_ID, APP_SLUG, BASH_EXE, ...) are read from app.env.
-# Run from a repository root; outside a work tree the settings go to --global.
+# Run from inside the repository root (or anywhere: a non-repository working
+# tree falls back to the global config).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,26 +32,27 @@ BASH_EXE="${BASH_EXE:-C:/Program Files/Git/bin/bash.exe}"
 HELPER_CMD="!\"${BASH_EXE}\" \"${HELPER//\\//}\""
 API_COMMIT_CMD="!\"${BASH_EXE}\" \"${API_COMMIT//\\//}\""
 
-# `git config --local` is only valid inside a work tree. Ask git, not the
-# filesystem: a stray `.git` entry (or a stale GIT_DIR) can make a directory
-# check disagree, which used to leave SCOPE at --local and abort the driver
-# with "fatal: --local can only be used inside a git repository" (exit 128).
-# Outside a work tree there is no local config to write, so use --global.
-SCOPE="--global"
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  SCOPE="--local"
-else
+SCOPE="--local"
+# Detect a usable git work tree by asking git itself, not by looking for a
+# `.git` directory: a stray/empty `.git` directory, a worktree whose gitdir
+# points elsewhere, or a run from a subdirectory of a repository can all make
+# the filesystem check disagree with git, which previously left SCOPE at
+# `--local` outside a repository and crashed with
+# "fatal: --local can only be used inside a git repository" (exit 128).
+if ! git rev-parse --git-dir >/dev/null 2>&1; then
   echo "WARNING: not inside a git repository; applying to --global instead." >&2
+  SCOPE="--global"
 fi
 
-# Every write goes through one wrapper. Outside a work tree a broken `.git`
-# entry in the caller's directory makes even `git config --global` fail while
-# git tries to parse it; GIT_DIR=/dev/null keeps git out of that tree without
-# changing the caller's cwd.
-if [[ "${SCOPE}" == "--local" ]]; then
-  git_cfg() { git config --local "$@"; }
-else
+# Asking git for the scope is not enough: when a broken `.git` entry sits in
+# the caller's directory, even `git config --global` dies while git parses it
+# ("gitfile does not point to a valid repository", exit 128). Keep git out of
+# that tree for global writes without changing the caller's cwd. Every write
+# goes through this one wrapper so reads in verbose mode behave identically.
+if [[ "${SCOPE}" == "--global" ]]; then
   git_cfg() { GIT_DIR=/dev/null git config --global "$@"; }
+else
+  git_cfg() { git config --local "$@"; }
 fi
 
 git_cfg user.name "${BOT_NAME}"
@@ -58,8 +60,8 @@ git_cfg user.email "${BOT_EMAIL}"
 git_cfg credential.helper "${HELPER_CMD}"
 git_cfg commit.gpgsign false
 # `git vc` is the verified-commit alias (see plugins/gh-app-token.ts). Mirror it
-# into the same config so it is available in every shell, not only inside an
-# opencode session whose plugin injects it via GIT_CONFIG_*.
+# into the (local or global) config so it is available in every shell,
+# not only inside an opencode session whose plugin injects it via GIT_CONFIG_*.
 git_cfg alias.vc "${API_COMMIT_CMD}"
 
 if [[ "${CONAHCNUJ_SETUP_GIT_VERBOSE:-0}" == "1" ]]; then
