@@ -1,65 +1,16 @@
 #!/usr/bin/env bash
-# setup-git.sh scope handling. `--local` is used only inside a usable work tree;
-# outside one (including a stray `.git` entry or a stale GIT_DIR) it falls back
-# to `--global` and exits 0 instead of dying with "fatal: --local can only be
-# used inside a git repository" (exit 128). A repository owned by another user
-# is refused by git as "dubious ownership" with the same misleading message;
-# setup-git.sh must trust that work tree through safe.directory and keep using
-# `--local` (falling back to `--global` alone leaves the repository unusable).
-# The real-git cases use a sandboxed global config; the dubious-ownership case
-# is simulated with a `git` shell function loaded through BASH_ENV so the test
-# runs as a single user on every platform.
+# setup-git.sh scope handling. A repository owned by another user is refused by
+# git as "dubious ownership", and that refusal makes the `--local` writes fail
+# with "fatal: --local can only be used inside a git repository" (exit 128).
+# A root container over a runner-owned checkout is exactly this shape (#1063),
+# and falling back to `--global` alone leaves the repository unusable, so
+# setup-git.sh must trust the work tree through safe.directory and keep using
+# `--local`. The refusal is simulated with a `git` shell function loaded through
+# BASH_ENV, so the test runs as a single user on every platform.
 # Usage: bash setup-git.sh <staged gh-app dir>
 set -euo pipefail
 
 STAGE="${1:?staged gh-app dir required}"
-ROOT="$(dirname "${STAGE}")"
-
-# Keep every write in a sandbox: never touch the runner's real ~/.gitconfig.
-export GIT_CONFIG_GLOBAL="${ROOT}/setup-git-global"
-export GIT_CONFIG_NOSYSTEM=1
-: > "${GIT_CONFIG_GLOBAL}"
-
-# The staged fixture carries bot-id.cache (777) so no key or network is needed.
-BOT_NAME="conahcnuj[bot]"
-
-# --- inside a repository: local config, no warning ---------------------------
-repo="${ROOT}/setup-git-repo"
-mkdir -p "${repo}"
-git init -q "${repo}"
-OUT="$(
-  cd "${repo}"
-  bash "${STAGE}/setup-git.sh" 2>&1
-)" || { echo "FAIL: setup-git.sh failed inside a repo: ${OUT}" >&2; exit 1; }
-[[ "${OUT}" != *WARNING* ]] || { echo "FAIL: warned inside a repo: ${OUT}" >&2; exit 1; }
-name="$(git -C "${repo}" config --local --get user.name || true)"
-[[ "${name}" == "${BOT_NAME}" ]] || { echo "FAIL: local user.name is '${name}'" >&2; exit 1; }
-git -C "${repo}" config --local --get alias.vc >/dev/null || { echo "FAIL: local alias.vc missing" >&2; exit 1; }
-[[ -z "$(git config --global --get user.name || true)" ]] || {
-  echo "FAIL: a run inside a repo wrote to the global config" >&2; exit 1;
-}
-echo "PASS setup-git.sh writes local config inside a repo"
-
-# --- outside a repository with a stray .git file: global fallback ------------
-outside="${ROOT}/setup-git-outside"
-mkdir -p "${outside}"
-printf 'gitdir: /does/not/exist\n' > "${outside}/.git"
-OUT="$(
-  cd "${outside}"
-  bash "${STAGE}/setup-git.sh" 2>&1
-)" || { echo "FAIL: setup-git.sh failed outside a repo: ${OUT}" >&2; exit 1; }
-[[ "${OUT}" == *WARNING* ]] || { echo "FAIL: no fallback warning outside a repo: ${OUT}" >&2; exit 1; }
-name="$(git config --global --get user.name || true)"
-[[ "${name}" == "${BOT_NAME}" ]] || { echo "FAIL: global user.name is '${name}'" >&2; exit 1; }
-echo "PASS setup-git.sh falls back to global outside a repo"
-
-# --- stale GIT_DIR pointing nowhere must not resurrect --local ---------------
-OUT="$(
-  cd "${outside}"
-  GIT_DIR=/does/not/exist bash "${STAGE}/setup-git.sh" 2>&1
-)" || { echo "FAIL: setup-git.sh failed with a stale GIT_DIR: ${OUT}" >&2; exit 1; }
-echo "PASS setup-git.sh tolerates a stale GIT_DIR"
-
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 

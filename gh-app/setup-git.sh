@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Configure the current git repository to operate as the GitHub App.
 # Settings (APP_ID, APP_SLUG, BASH_EXE, ...) are read from app.env.
-# Run from inside the repository root (or anywhere: a non-repository working
-# tree falls back to the global config).
+# Run from inside the repository root.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,11 +46,9 @@ if ! git rev-parse --git-dir >/dev/null 2>&1; then
   # safe.directory from protected configuration, so trust the work tree the way
   # actions/checkout already does, then retry. `-c safe.directory=*` is scoped
   # to this single read so a repository git refuses can still name its root.
-  # Global reads/writes here go through GIT_DIR=/dev/null so a broken `.git`
-  # entry in the caller's directory cannot derail them.
   if work_tree="$(git -c safe.directory='*' rev-parse --show-toplevel 2>/dev/null)"; then
-    if ! GIT_DIR=/dev/null git config --global --get-all safe.directory 2>/dev/null | grep -Fxq -- "${work_tree}"; then
-      GIT_DIR=/dev/null git config --global --add safe.directory "${work_tree}"
+    if ! git config --global --get-all safe.directory 2>/dev/null | grep -Fxq -- "${work_tree}"; then
+      git config --global --add safe.directory "${work_tree}"
       echo "WARNING: ${work_tree} is not owned by the current user; added it to safe.directory." >&2
     fi
   fi
@@ -61,11 +58,10 @@ if ! git rev-parse --git-dir >/dev/null 2>&1; then
   fi
 fi
 
-# Asking git for the scope is not enough: when a broken `.git` entry sits in
-# the caller's directory, even `git config --global` dies while git parses it
-# ("gitfile does not point to a valid repository", exit 128). Keep git out of
-# that tree for global writes without changing the caller's cwd. Every write
-# goes through this one wrapper so reads in verbose mode behave identically.
+# A broken `.git` entry in the caller's directory makes even `git config
+# --global` die while git parses it ("gitfile does not point to a valid
+# repository", exit 128). Keep global writes out of that tree with
+# GIT_DIR=/dev/null without changing the caller's cwd; local writes stay local.
 if [[ "${SCOPE}" == "--global" ]]; then
   git_cfg() { GIT_DIR=/dev/null git config --global "$@"; }
 else
@@ -87,5 +83,3 @@ if [[ "${CONAHCNUJ_SETUP_GIT_VERBOSE:-0}" == "1" ]]; then
   echo
   echo "Test with: git ls-remote https://github.com/<owner>/<repo>.git HEAD"
 fi
-
-exit 0
