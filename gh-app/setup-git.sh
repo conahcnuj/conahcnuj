@@ -37,10 +37,25 @@ SCOPE="--local"
 # points elsewhere, or a run from a subdirectory of a repository can all make
 # the filesystem check disagree with git, which previously left SCOPE at
 # `--local` outside a repository and crashed with
-# "fatal: --local can only be used inside a git repository" (exit 128).
+# "fatal: --local can only be used inside a git repository" (exit 128, #1055).
 if ! git rev-parse --git-dir >/dev/null 2>&1; then
-  echo "WARNING: not inside a git repository; applying to --global instead." >&2
-  SCOPE="--global"
+  # A work tree owned by another user is refused as "dubious ownership", and
+  # that refusal makes the `--local` writes below fail with the same misleading
+  # message. This is the container shape where the checkout is mounted from
+  # the runner but the driver runs as root (#1063). Git only honours
+  # safe.directory from protected configuration, so trust the work tree the way
+  # actions/checkout already does, then retry. `-c safe.directory=*` is scoped
+  # to this single read so a repository git refuses can still name its root.
+  if work_tree="$(git -c safe.directory='*' rev-parse --show-toplevel 2>/dev/null)"; then
+    if ! git config --global --get-all safe.directory 2>/dev/null | grep -Fxq -- "${work_tree}"; then
+      git config --global --add safe.directory "${work_tree}"
+      echo "WARNING: ${work_tree} is not owned by the current user; added it to safe.directory." >&2
+    fi
+  fi
+  if ! git rev-parse --git-dir >/dev/null 2>&1; then
+    echo "WARNING: not inside a git repository; applying to --global instead." >&2
+    SCOPE="--global"
+  fi
 fi
 
 git config "${SCOPE}" user.name "${BOT_NAME}"
