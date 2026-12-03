@@ -34,7 +34,6 @@ FAKE_NOW=1000
 date() { printf '%s\n' "${FAKE_NOW}"; }
 
 export CONAHCNUJ_IMPORT=1
-export CONAHCNUJ_TEST_MODE=1
 export OPENCODE_TEST_MODE=1
 export GH_API_TEST_MODE=1
 export CONAHCNUJ_REPO=conahcnuj/conahcnuj

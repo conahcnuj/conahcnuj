@@ -102,7 +102,6 @@ cat > "${TAPE}" <<'EOF'
 EOF
 
 # shellcheck disable=SC2031
-export CONAHCNUJ_TEST_MODE=1
 # shellcheck disable=SC2031
 export GH_API_TEST_MODE=1
 export OPENCODE_TEST_MODE=1

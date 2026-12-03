@@ -25,7 +25,6 @@ UPSTREAM="${ROOT}/upstream"
 WORK="${ROOT}/repo"
 trap 'rm -rf "${ROOT}"' EXIT
 
-export CONAHCNUJ_TEST_MODE=0
 export CONAHCNUJ_IMPORT=1
 # No real run should sit in the fetch retry pause during an offline test.
 export CONAHCNUJ_BRANCH_FETCH_RETRY_PAUSE=0
