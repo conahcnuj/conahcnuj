@@ -61,6 +61,11 @@ stdout: username=x-access-token
 
 - スコープは `--local`（git リポジトリ内）。リポジトリ外では `--global` に
   落ちて WARNING を出す
+- リポジトリが別ユーザー所有で git に dubious ownership として拒否される場合
+  （root で動くコンテナが runner の checkout をマウントしたときなど）は、
+  `safe.directory` に追加してから `--local` を適用する（WARNING を 1 回出す）。
+  git は `--global` へ落としてもリポジトリ自体を拒否し続けるため、設定だけを
+  global に逃がしてもドライバは動かない
 - bot ID が未キャッシュなら公開 API を叩くため初回はネットワークが必要
   （[bot-user-id.sh](#bot-user-idsh)）
 - ドライバは起動時に自動でこれを実行する（`CONAHCNUJ_TEST_MODE=1` では除く）
