@@ -10,7 +10,7 @@
 #
 # commit_changes must strip NULs without the warning and coerce the message to
 # valid UTF-8, so the commit lands with the intended text. No secrets, no
-# network (TEST_MODE does a local commit).
+# network (with the API mocked, commit_changes does a local commit).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,8 +46,7 @@ printf '\377\376f\000i\000x\000:\000 \000k\000e\000e\000p\000 \000i\000t\000\n\0
     CONAHCNUJ_SESSION_MODEL
   # shellcheck source=bin/conahcnuj.sh
   source "${DRIVER}"
-  TEST_MODE=1
-  commit_changes 2> "${ROOT}/commit.log"
+  GH_API_TEST_MODE=1 commit_changes 2> "${ROOT}/commit.log"
 )
 
 if grep -q "ignored null byte" "${ROOT}/commit.log"; then

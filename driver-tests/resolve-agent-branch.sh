@@ -4,7 +4,7 @@
 # When the coding agent writes .branch-name during the implementation round, the
 # driver must use that name for the feature branch instead of its own derived
 # one. A missing / blank / invalid .branch-name falls back to the driver name.
-# Runs in TEST_MODE so no network or API is needed.
+# Runs with the GitHub API mocked so no network or API is needed.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,7 +25,7 @@ git -C "${WORK}" commit -qm init
 git -C "${WORK}" branch -M main
 git -C "${WORK}" checkout -q -b "conahcnuj/10-issue"
 
-export CONAHCNUJ_TEST_MODE=1
+export GH_API_TEST_MODE=1
 export CONAHCNUJ_IMPORT=1
 # shellcheck source=bin/conahcnuj.sh
 . "${REPO}/bin/conahcnuj.sh"

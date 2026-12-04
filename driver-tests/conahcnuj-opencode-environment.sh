@@ -75,7 +75,6 @@ mkdir -p "${WORK}"
 git -C "${WORK}" init -q >/dev/null
 
 CONAHCNUJ_IMPORT=1
-CONAHCNUJ_TEST_MODE=0
 # shellcheck source=bin/conahcnuj.sh
 . "${REPO}/bin/conahcnuj.sh"
 
@@ -126,7 +125,6 @@ LOG="${TMPROOT}/run.log"
 RC=0
 (
   cd "${WORK2}"
-  CONAHCNUJ_TEST_MODE=1 \
   CONAHCNUJ_REPO="conahcnuj/conahcnuj" \
   GH_API_TEST_MODE=1 \
   OPENCODE_TEST_MODE=1 \

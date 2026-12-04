@@ -27,7 +27,6 @@ git -C "${WORK}" config commit.gpgsign false
 
 cd "${WORK}" || exit 1
 CONAHCNUJ_IMPORT=1
-CONAHCNUJ_TEST_MODE=0
 # shellcheck source=bin/conahcnuj.sh
 . "${REPO}/bin/conahcnuj.sh"
 

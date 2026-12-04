@@ -42,7 +42,6 @@ cat > "${TAPE}" <<'EOF'
 {}
 EOF
 
-export CONAHCNUJ_TEST_MODE=1
 export GH_API_TEST_MODE=1
 export OPENCODE_TEST_MODE=1
 export MOCK_OPENCODE_MODELS="opencode/first"

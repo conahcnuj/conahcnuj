@@ -176,7 +176,6 @@ provider の rate limit（`Rate limit exceeded. Please try again later.`）で�
 | `CONAHCNUJ_CONTEXT_FILES` | 空（同梱しない） | プロンプトへ同梱する作業ツリーファイル（スペース区切り。既定では送らず、明示したときだけ送る） |
 | `CONAHCNUJ_MISSING_MODELS_FILE` | `<gh-app>/missing-models` | 永久に使えないモデルの記録先（ラウンド前に読み、判明したモデルを追記） |
 | `CONAHCNUJ_RATE_LIMIT_WATCH_SECONDS` | `1` | provider の rate limit を検知してラウンドを打ち切る監視間隔（秒） |
-| `CONAHCNUJ_TEST_MODE` | `0` | `1` で offline テストモード（モック API テープ + モック opencode） |
 
 全量は [environment.md](environment.md) を参照。
 

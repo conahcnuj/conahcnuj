@@ -34,7 +34,6 @@ cat > "${TAPE}" <<'TAPEEOF'
 {"number": 25}
 TAPEEOF
 
-export CONAHCNUJ_TEST_MODE=1
 export GH_API_TEST_MODE=1
 export OPENCODE_TEST_MODE=1
 export CONAHCNUJ_REPO="conahcnuj/conahcnuj"

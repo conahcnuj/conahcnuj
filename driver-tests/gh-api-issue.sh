@@ -451,6 +451,7 @@ team:reviewers" ]]
 test_requested_reviewers_pretty() {
   local out
   out="$(
+    # shellcheck disable=SC2031
     export GH_API_TEST_MODE=0
     gh_api_call() {
       if [[ "${READ_FAILS:-false}" == "true" ]]; then

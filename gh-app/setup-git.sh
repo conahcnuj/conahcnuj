@@ -58,18 +58,28 @@ if ! git rev-parse --git-dir >/dev/null 2>&1; then
   fi
 fi
 
-git config "${SCOPE}" user.name "${BOT_NAME}"
-git config "${SCOPE}" user.email "${BOT_EMAIL}"
-git config "${SCOPE}" credential.helper "${HELPER_CMD}"
-git config "${SCOPE}" commit.gpgsign false
+# A broken `.git` entry in the caller's directory makes even `git config
+# --global` die while git parses it ("gitfile does not point to a valid
+# repository", exit 128). Keep global writes out of that tree with
+# GIT_DIR=/dev/null without changing the caller's cwd; local writes stay local.
+if [[ "${SCOPE}" == "--global" ]]; then
+  git_cfg() { GIT_DIR=/dev/null git config --global "$@"; }
+else
+  git_cfg() { git config --local "$@"; }
+fi
+
+git_cfg user.name "${BOT_NAME}"
+git_cfg user.email "${BOT_EMAIL}"
+git_cfg credential.helper "${HELPER_CMD}"
+git_cfg commit.gpgsign false
 # `git vc` is the verified-commit alias (see plugins/gh-app-token.ts). Mirror it
-# into the (local or global) git config so it is available in every shell,
+# into the (local or global) config so it is available in every shell,
 # not only inside an opencode session whose plugin injects it via GIT_CONFIG_*.
-git config "${SCOPE}" alias.vc "${API_COMMIT_CMD}"
+git_cfg alias.vc "${API_COMMIT_CMD}"
 
 if [[ "${CONAHCNUJ_SETUP_GIT_VERBOSE:-0}" == "1" ]]; then
   echo "Configured (${SCOPE}):"
-  git config ${SCOPE} --get-regexp "^(user\.(name|email)|credential\.helper|commit\.gpgsign|alias\.vc)$" 2>/dev/null || true
+  git_cfg --get-regexp "^(user\.(name|email)|credential\.helper|commit\.gpgsign|alias\.vc)$" 2>/dev/null || true
   echo
   echo "Test with: git ls-remote https://github.com/<owner>/<repo>.git HEAD"
 fi

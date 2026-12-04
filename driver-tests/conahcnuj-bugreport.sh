@@ -45,7 +45,6 @@ cat > "${TAPE}" <<'EOF'
 {"number": 25}
 EOF
 
-export CONAHCNUJ_TEST_MODE=1
 export GH_API_TEST_MODE=1
 export OPENCODE_TEST_MODE=1
 export MOCK_OPENCODE_MODELS="opencode/first"
@@ -167,7 +166,7 @@ grep -q '[[:cntrl:]]' "${ROOT}/payload.json" && { echo "FAIL: a raw control byte
 # tool block from a real opencode_run call lands in RUN_LOG_FILE: without this
 # the bug report would show driver progress but nothing the model did.
 (
-  export CONAHCNUJ_TEST_MODE=1
+  # shellcheck disable=SC2031
   export OPENCODE_TEST_MODE=0
   mkdir -p "${ROOT}/fakebin"
   # printf '%s' (not printf) so the \n inside the JSON string stays escaped and
