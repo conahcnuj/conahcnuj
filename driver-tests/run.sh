@@ -37,4 +37,12 @@ echo "Running: $(basename "${TEST_FILE}") (OPENCODE_VERSION=${OPENCODE_VERSION})
 bash "${TEST_FILE}"
 echo "PASS: $(basename "${TEST_FILE}")"
 
+# Workflow invariant tests are backend-independent; run the ones that guard the
+# startup path. Keep this list explicit instead of globbing the directory: the
+# flow tests under driver-tests/ are run individually (some of them predate
+# driver behaviour changes) and are not part of the CI-critical set.
+echo "Running: issue-driver-worktree-trust.sh"
+bash "${HERE}/issue-driver-worktree-trust.sh"
+echo "PASS: issue-driver-worktree-trust.sh"
+
 echo "All tests passed"

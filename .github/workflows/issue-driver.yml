@@ -214,6 +214,24 @@ jobs:
           fetch-depth: 0
           clean: false
 
+      # Trust the target work tree in the job's own global git config before
+      # any driver code runs. `actions/checkout` adds `safe.directory` to a
+      # *temporary* HOME that it discards at the end of its step, so git still
+      # treats a work tree owned by another user as dubious ownership (the
+      # runner owns the workspace directory while the container runs as root).
+      # `setup-git.sh` repairs that on main, but a caller that pins the reusable
+      # workflow to a commit from before the repair runs the old helper and
+      # dies with "fatal: --local can only be used inside a git repository"
+      # (exit 128) instead of driving the issue (#1053 / #1055 / #1063 / #1065).
+      # Trusting the work tree here keeps the driver independent of the pinned
+      # helper's version, for both cross-repository and same-repository runs.
+      - name: Trust the target work tree
+        shell: bash
+        run: |
+          if ! git config --global --get-all safe.directory 2>/dev/null | grep -Fxq -- "${GITHUB_WORKSPACE}"; then
+            git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          fi
+
       # The driver reads gh-app/app.env like any local run. The private key is
       # staged from the sealed secret, outside the work tree, so `git add -A`
       # can never pick it up. The App slug is not staged from a secret: it is
