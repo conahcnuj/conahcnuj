@@ -101,6 +101,13 @@ jobs:
 - ドライバの checkout は呼び出し側ではなくこの workflow 自身
   （`job.workflow_repository` at `job.workflow_sha`）から取るため、
   呼び出し側に `bin/` / `gh-app/` / `lib/` は不要
+- 駆動対象の作業ツリーはドライバ起動前にジョブの global `safe.directory` へ
+  登録する。`actions/checkout` の `safe.directory` は一時的な HOME に書かれて
+  次のステップには残らないため、runner 所有のディレクトリを root コンテナで
+  触る構成では git が dubious ownership として拒否し、古い `setup-git.sh` の
+  `git config --local` が `fatal: --local can only be used inside a git repository`
+  で落ちる（#1053 / #1055 / #1063 / #1065）。workflow 側で先に信頼しておくことで、
+  呼び出し側がピン留めしたドライバのバージョンに依らず起動できる
 - 駆動対象がドライバのリポジトリと異なる場合（他リポジトリからの呼び出し）は、
   対象リポジトリをワーキングツリーのルートへ通常どおり checkout し、
   ドライバは `install.ps1` で `~/.local` へ配備して実行する（`driver/` のソースツリーは作業ツリーに入れない。`cd target` はしない）。
@@ -200,6 +207,12 @@ curl -fsSL https://raw.githubusercontent.com/conahcnuj/conahcnuj/main/.github/wo
 - `auto-drive.yml`: `issue-driver.yml` を呼び出し、issue を PR まで駆動する
 - `auto-merge.yml`: `owner-approved-auto-merge.yml` を呼び出し、owner の approve を
   受けてマージする
+
+`uses:` を full-length SHA にピン留めすると、ワークフローだけでなく**ドライバの
+ソースもその SHA に固定**されます。ドライバ／`gh-app` の修正はピンを更新するまで
+届かず、同じバグ報告が繰り返されます（#1053 / #1055 / #1063 / #1065 はすべて
+ピン留めした古い `setup-git.sh` が原因）。ピン留めする場合は Dependabot などで
+`conahcnuj/conahcnuj` の更新を追従させるか、テンプレートどおり `@main` を使います。
 
 `secrets: inherit` は caller と同じ organization / enterprise 内の reusable
 workflow でしか使えないため、テンプレートでは secret を**個別に**渡します

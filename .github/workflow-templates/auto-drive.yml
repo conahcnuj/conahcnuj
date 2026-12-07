@@ -21,6 +21,9 @@ permissions:
 jobs:
   auto-drive:
     name: Auto-drive issue
+    # `@main` keeps the driver source current. If you pin a full-length SHA,
+    # remember that it also pins the driver (`bin/` / `gh-app/` / `lib/`) that
+    # the reusable workflow checks out, so bump it to receive driver fixes.
     uses: conahcnuj/conahcnuj/.github/workflows/issue-driver.yml@main
     with:
       number: ${{ github.event.pull_request.number || github.event.issue.number || (github.event.inputs.number && fromJSON(github.event.inputs.number)) }}
