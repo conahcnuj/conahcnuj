@@ -45,4 +45,12 @@ echo "Running: issue-driver-worktree-trust.sh"
 bash "${HERE}/issue-driver-worktree-trust.sh"
 echo "PASS: issue-driver-worktree-trust.sh"
 
+echo "Running: issue-driver-bot-review.sh"
+bash "${HERE}/issue-driver-bot-review.sh"
+echo "PASS: issue-driver-bot-review.sh"
+
+echo "Running: review-checkpoint.sh"
+bash "${HERE}/review-checkpoint.sh"
+echo "PASS: review-checkpoint.sh"
+
 echo "All tests passed"

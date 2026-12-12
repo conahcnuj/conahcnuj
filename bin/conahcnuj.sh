@@ -1531,7 +1531,7 @@ ${body}"
 # left the open state while we were waiting: there is nothing left to drive then,
 # and polling on would only end in a spurious bug report.
 poll_conditions() {
-  local owner="${1}" repo="${2}" pr="${3}"
+  local owner="${1}" repo="${2}" pr="${3}" base="${4:-}" last_sig="${5:-}"
   CONSTRAINT_FAILURE=""
   while true; do
     check_timeout
@@ -1647,6 +1647,14 @@ poll_conditions() {
     # rather than assume the PR is mergeable. GitHub computes mergeability
     # asynchronously, so UNKNOWN is normal right after a push and resolves on a
     # later poll.
+    # Before waiting, re-read the reviews: feedback that arrived while the
+    # driver is polling (a bot review such as CodeQL's included) is handled in
+    # this run instead of waiting for a new workflow run (#1070). Return 2 so
+    # the caller goes straight back to the review-feedback phase.
+    if review_feedback_arrived "${owner}" "${repo}" "${pr}" "${last_sig}"; then
+      echo "PR #${pr}: new review feedback arrived while waiting on constraints; addressing it in this run." >&2
+      return 2
+    fi
     rate_limit_poll_sleep "${POLL_CONDITIONS_MIN}" "${POLL_CONDITIONS_MAX}"
   done
 }
@@ -1803,6 +1811,48 @@ resolve_reviewer() {
 }
 
 # --- review fingerprint -----------------------------------------------------
+
+# Whether a review payload carries feedback the driver must act on. A requested
+# change / commented decision or an open thread is work; an approval is not. A
+# payload without a decision counts only when it also has open threads (a null
+# decision alone means no review has been recorded). REVIEW_REQUIRED is kept
+# actionable for compatibility; with no body/thread it fingerprints empty, so
+# the caller's fingerprint comparison still keeps it from starting a round.
+# Args: decision unresolved_threads
+review_state_actionable() {
+  local decision="${1}" unresolved_threads="${2}"
+  if [[ "${decision}" != "null" && -n "${decision}" ]]; then
+    case "${decision}" in
+      CHANGES_REQUESTED|COMMENTED|REVIEW_REQUIRED) return 0 ;;
+    esac
+    return 1
+  fi
+  [[ -n "${unresolved_threads}" ]]
+}
+
+# Checkpoint: has actionable review feedback appeared since this run last
+# processed a fingerprint? Reviews are re-read while the driver is already
+# running (between model rounds, during the constraint poll, before a hand-off)
+# so feedback that arrives mid-run -- including another bot's review such as
+# CodeQL -- is handled by the same run instead of a new workflow run cancelling
+# this one and starting over (#1070). The snapshot is taken here; feedback that
+# arrives while the following round runs is picked up at the next checkpoint.
+# The bot's own thread replies are already dropped by the fingerprint.
+# Args: owner repo pr last_fingerprint  (0 = new feedback, 1 = none/unreadable)
+review_feedback_arrived() {
+  local owner="${1}" repo="${2}" pr="${3}" last_sig="${4:-}"
+  local rv decision payload raw sig threads
+  if ! rv="$(gh_api_fetch_reviews "${owner}" "${repo}" "${pr}")"; then
+    return 1
+  fi
+  decision="$(printf '%s' "${rv}" | cut -d'|' -f1)"
+  payload="$(printf '%s' "${rv}" | cut -d'|' -f2)"
+  raw="$(gh_api_unb64 "${payload}")"
+  threads="$(printf '%s' "${raw}" | gh_api_unresolved_threads)"
+  review_state_actionable "${decision}" "${threads}" || return 1
+  sig="$(gh_api_review_fingerprint "${raw}")"
+  [[ -n "${sig}" && "${sig}" != "${last_sig}" ]]
+}
 
 # Main state machine. Handles both the fresh-issue path and the resume path.
 # Never auto-merges, but does take the PR to the owner's approval: it asks for
@@ -1993,15 +2043,8 @@ drive() {
     fi
 
     actionable="false"
-    if [[ "${decision}" != "null" && -n "${decision}" ]]; then
-      case "${decision}" in
-        CHANGES_REQUESTED|COMMENTED|REVIEW_REQUIRED|"") actionable="true" ;;
-      esac
-    fi
-    if [[ "${decision}" == "null" || -z "${decision}" ]]; then
-      if [[ -n "${unresolved_threads}" ]]; then
-        actionable="true"
-      fi
+    if review_state_actionable "${decision}" "${unresolved_threads}"; then
+      actionable="true"
     fi
 
     has_new_feedback="false"
@@ -2111,7 +2154,15 @@ ${summary}"
       # green again (and the branch still merges), exactly as on the first
       # hand-off. Conflicts make CI status unreliable, so the reply (the
       # comment) is deferred until this passes.
-      if ! poll_conditions "${owner}" "${repo}" "${pr}" "${base}"; then
+      local poll_rc=0
+      poll_conditions "${owner}" "${repo}" "${pr}" "${base}" "${last_sig}" || poll_rc=$?
+      if [[ "${poll_rc}" -eq 2 ]]; then
+        # More feedback arrived while the previous fix was being verified:
+        # handle it in this run before handing the PR back (#1070).
+        echo "New review feedback arrived while verifying the fix; addressing it before the hand-off." >&2
+        continue
+      fi
+      if [[ "${poll_rc}" -ne 0 ]]; then
         # A conflict fix may have just been pushed while GitHub has not yet
         # recomputed mergeability for it. Track that so the loop waits instead
         # of re-running an implementation round (and re-pushing, which resets
@@ -2157,6 +2208,13 @@ ${summary}"
         gh_api_ready_pr "${owner}" "${repo}" "${pr}" || echo "WARNING: could not mark PR #${pr} ready for review; continuing." >&2
         pr_draft="false"
       fi
+      # Last checkpoint before handing the PR back: feedback that landed after
+      # the constraint snapshot and while the reply round ran is addressed in
+      # this run instead of being reported as addressed (#1070).
+      if review_feedback_arrived "${owner}" "${repo}" "${pr}" "${last_sig}"; then
+        echo "New review feedback arrived before the hand-off; addressing it in this run." >&2
+        continue
+      fi
       if [[ "${decision}" != "null" && -n "${decision}" ]]; then
         request_review_from_owner "${owner}" "${repo}" "${pr}" || exit 1
         log_review_handoff "${owner}" "${repo}" "${pr}" "${REVIEWER:-${owner}}"
@@ -2190,7 +2248,15 @@ ${summary}"
     # break. Whatever fails is fixed and the constraints are re-verified, so
     # the hand-off only happens on a PR that is actually ready. A merged or
     # closed PR ends the run inside poll_conditions itself.
-    if ! poll_conditions "${owner}" "${repo}" "${pr}" "${base}"; then
+    local poll_rc=0
+    poll_conditions "${owner}" "${repo}" "${pr}" "${base}" "${last_sig}" || poll_rc=$?
+    if [[ "${poll_rc}" -eq 2 ]]; then
+      # Feedback arrived during the constraint poll: handle it before hand-off
+      # instead of making a new workflow run cancel this one (#1070).
+      echo "New review feedback arrived while waiting on constraints; addressing it in this run." >&2
+      continue
+    fi
+    if [[ "${poll_rc}" -ne 0 ]]; then
       # CI failed or the branch conflicts: implement again with that context.
       # A conflict gets its own instruction (merge the base branch and resolve
       # it) instead of the generic CI wording; otherwise models patched around
@@ -2262,6 +2328,14 @@ ${summary}"
       fi
       rm -f .commit-msg
       reply_pending="false"
+    fi
+    # Last checkpoint before the hand-off: the constraints were read a moment
+    # ago and a reply round may have run since. Feedback that landed in that
+    # window (including a bot review) is handled in this run, not left for a
+    # new workflow run to cancel and restart the driver (#1070).
+    if review_feedback_arrived "${owner}" "${repo}" "${pr}" "${last_sig}"; then
+      echo "New review feedback arrived before the hand-off; addressing it in this run." >&2
+      continue
     fi
     # The constraints pass, so the PR is ready for a human: hand it over. The
     # run does not end here; the next loop iteration waits for the verdict.
