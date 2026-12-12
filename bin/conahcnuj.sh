@@ -2302,6 +2302,25 @@ start_issue() {
   default_oid="$(printf '%s' "${repo_info}" | cut -d'|' -f2)"
   echo "Default branch: ${default_branch} (${default_oid:0:7})" >&2
 
+  # A reopened issue is not necessarily new work. GitHub keeps the pull request
+  # that closed the issue linked, so if a merged PR already put the change on
+  # the default branch there is nothing to implement: a fresh branch would be
+  # identical to the base, every model would (correctly) do nothing, and the
+  # driver would exhaust its models and file a bogus bug report. That is the
+  # failure mode of issue #1069 (a fix merged as PR #1739 was reopened to ask
+  # about deployment; the driver then created an empty branch and exited 1).
+  # End cleanly, like resuming a PR that is already merged. A genuinely new
+  # request belongs in a new issue.
+  local state_reason resolved_pr
+  state_reason="$(printf '%s' "${issue}" | cut -d'|' -f5)"
+  if [[ "${state_reason}" == "reopened" ]]; then
+    resolved_pr="$(gh_api_issue_merged_pr "${owner}" "${repo}" "${num}" "${default_branch}")"
+    if [[ -n "${resolved_pr}" ]]; then
+      echo "Issue #${num} was already resolved by merged PR #${resolved_pr} on ${default_branch}; nothing left to implement." >&2
+      exit 0
+    fi
+  fi
+
   local branch base_branch
   base_branch="$(issue_branch_name "${num}" "${title}")"
   branch="$(next_free_branch "${owner}" "${repo}" "${base_branch}")"

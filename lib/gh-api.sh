@@ -223,8 +223,19 @@ gh_api_graphql() {
   if [[ ${#var_keys[@]} -gt 0 ]]; then
     local parts=()
     local i
+    local value
     for i in "${!var_keys[@]}"; do
-      parts+=("$(printf '"%s":"%s"' "${var_keys[i]}" "${var_vals[i]}")") 2>/dev/null || true
+      value="${var_vals[i]}"
+      # Match `gh api -F` typing: numbers, booleans and null go unquoted, the
+      # rest as JSON strings. GraphQL declares Int!/Boolean! variables, and a
+      # quoted value is rejected ("Variable $number of type Int! was provided
+      # invalid value"), so a number passed on the command line has to arrive
+      # as a JSON number.
+      if [[ "${value}" =~ ^-?[0-9]+$ || "${value}" == "true" || "${value}" == "false" || "${value}" == "null" ]]; then
+        parts+=("$(printf '"%s":%s' "${var_keys[i]}" "${value}")") 2>/dev/null || true
+      else
+        parts+=("$(printf '"%s":"%s"' "${var_keys[i]}" "${value}")") 2>/dev/null || true
+      fi
     done
     local IFS=,
     vars_json="{${parts[*]}}"
@@ -300,7 +311,11 @@ gh_api_json_num() {
 
 # --- Issues / PRs -----------------------------------------------------------
 
-# Fetch an issue (PRs are issues too). Output: title_b64|body_b64|labels_b64|is_pr
+# Fetch an issue (PRs are issues too).
+# Output: title_b64|body_b64|labels_b64|is_pr|state_reason
+# state_reason is the REST issue field ("reopened", "completed", "not_planned",
+# or empty / "null" when GitHub has none), used to recognise an issue that was
+# reopened after its resolution had already merged.
 gh_api_fetch_issue() {
   local owner="${1}" repo="${2}" number="${3}" json
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
@@ -309,15 +324,50 @@ gh_api_fetch_issue() {
     json="$(gh_api_call GET "https://api.github.com/repos/${owner}/${repo}/issues/${number}")"
   fi
 
-  local title body labels is_pr="false"
+  local title body labels state_reason is_pr="false"
   title="$(gh_api_json_str "${json}" "title")"
   body="$(gh_api_json_str "${json}" "body")"
   labels="$(sed -n 's/.*"labels"[[:space:]]*:[[:space:]]*\(\[[^]]*\]\).*/\1/p' <<<"${json}")"
+  state_reason="$(gh_api_json_str "${json}" "state_reason")"
+  [[ "${state_reason}" == "null" ]] && state_reason=""
   if grep '"pull_request"' <<<"${json}" >/dev/null; then
     is_pr="true"
   fi
 
-  printf '%s|%s|%s|%s\n' "$(gh_api_b64 "${title}")" "$(gh_api_b64 "${body}")" "$(gh_api_b64 "${labels}")" "${is_pr}" 2>/dev/null || true
+  printf '%s|%s|%s|%s|%s\n' "$(gh_api_b64 "${title}")" "$(gh_api_b64 "${body}")" "$(gh_api_b64 "${labels}")" "${is_pr}" "${state_reason}" 2>/dev/null || true
+}
+
+# Number of a merged pull request that already resolved this issue on the
+# repository's default branch, else empty. GitHub keeps the closing pull
+# requests linked after an issue is reopened, so a reopened issue can be told
+# apart from one that still needs work: its change is already in the base
+# branch. `closedByPullRequestsReferences` also lists open PRs that merely
+# reference the issue, so only merged nodes whose base is the default branch
+# count. Args: owner repo number default_branch
+gh_api_issue_merged_pr() {
+  local owner="${1}" repo="${2}" number="${3}" default_branch="${4:-}"
+  local query json
+  query="query(\$owner: String!, \$repo: String!, \$number: Int!) { repository(owner: \$owner, name: \$repo) { issue(number: \$number) { closedByPullRequestsReferences(first: 20) { nodes { number merged baseRefName } } } } }"
+  if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
+    json="$(gh_api_read_line)"
+  else
+    json="$(gh_api_graphql "${query}" -F owner="${owner}" -F repo="${repo}" -F number="${number}")" || return 0
+  fi
+  # Nodes are flat objects ({number, merged, baseRefName}), so a brace-bounded
+  # match cannot cross into a sibling node. Field order is not assumed.
+  BASE_REF="${default_branch}" perl -0777 -ne '
+    while (/\{([^{}]*)\}/g) {
+      my $node = $1;
+      next unless $node =~ /"merged"\s*:\s*true/;
+      next unless $node =~ /"number"\s*:\s*(\d+)/;
+      my $number = $1;
+      if ($ENV{BASE_REF} ne "") {
+        next unless $node =~ /"baseRefName"\s*:\s*"([^"]*)"/ && $1 eq $ENV{BASE_REF};
+      }
+      print "$number\n";
+      last;
+    }
+  ' <<<"${json}" 2>/dev/null || true
 }
 
 # Repo default branch info. Output: default_branch|default_oid

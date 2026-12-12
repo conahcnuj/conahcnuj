@@ -45,4 +45,10 @@ echo "Running: issue-driver-worktree-trust.sh"
 bash "${HERE}/issue-driver-worktree-trust.sh"
 echo "PASS: issue-driver-worktree-trust.sh"
 
+# Regression test for issue #1069: a reopened issue whose change already merged
+# must end cleanly instead of exhausting every model and filing a bug report.
+echo "Running: conahcnuj-already-resolved.sh"
+bash "${HERE}/conahcnuj-already-resolved.sh"
+echo "PASS: conahcnuj-already-resolved.sh"
+
 echo "All tests passed"
