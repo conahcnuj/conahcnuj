@@ -56,7 +56,19 @@ CI では行いません。
   渡す
 - bot（`user.type == Bot`）が作った issue / review は再帰防止のためスキップ。
   例外は `self-improvement` ラベル付きの issue（週次 findings）で、自己研鑽
-  ループだけは自分の入口として起動できる
+  ループだけは自分の入口として起動できる。`workflow_call` 経由（呼び出し側が
+  `number` を渡す）でも `pull_request_review` の場合はこの条件を適用するので、
+  CodeQL などの Bot レビュー単独では新しい run を起動しない。concurrency は
+  workflow ではなく `attempt` job に置く: workflow レベルの group は job の `if`
+  より先に評価され、スキップされる Bot レビューの run でも実行中のドライバを
+  キャンセルしてしまうため（#1070）
+- 実行中のドライバは、モデルラウンドの区切り・制約（CI / mergeable）の
+  ポーリング中・レビュー依頼の直前といったチェックポイントで PR のレビューを
+  読み直し、fingerprint が変わった新しい意見（Bot のレビューを含む）があれば
+  同じ run 内でフィードバック対応ラウンドを追加してから依頼する。これにより
+  実行中に届いた指摘のために run をキャンセル・再起動する必要がない。取り込みは
+  チェックポイント時点のスナップショットで、対応ラウンド中に増えた分は次の
+  チェックポイントで拾う（時間予算を超える場合は従来どおり次の起動へ引き継ぐ）
 - `timeout-minutes: 60` と `CONAHCNUJ_MAX_SECONDS=3540` をセットで持ち、
   ランナーに切られる前にドライバが自己終了してバグ報告を残す
 - 必要な repo secrets: `APP_ID` / `INSTALLATION_ID` / `APP_SLUG` /
@@ -116,7 +128,10 @@ jobs:
 - バグ報告 issue は常にドライバのリポジトリ（`conahcnuj/conahcnuj`）へ作られるが、
   本文の「Issue/PR」行は実際に駆動した対象（`repository`）を指す（#306）
 - `number` が渡されればジョブは実行される（呼び出し側のイベント種別に
-  依らない）。`repository` 未指定なら呼び出し側リポジトリを駆動する
+  依らない）。ただし `pull_request_review` / `workflow_run` では Bot・approved・
+  open・same-repo の条件を `number` より先に適用するので、CodeQL などの Bot
+  レビューや fork のレビューが run を起動することはない（#1070）。`repository`
+  未指定なら呼び出し側リポジトリを駆動する
 - `GITHUB_TOKEN` の権限は `contents: read` のみ。書き込みはすべて、
   自リポジトリの実行と同じく App のインストールトークンで行う
 

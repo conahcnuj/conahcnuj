@@ -41,6 +41,14 @@ echo "PASS: $(basename "${TEST_FILE}")"
 # startup path. Keep this list explicit instead of globbing the directory: the
 # flow tests under driver-tests/ are run individually (some of them predate
 # driver behaviour changes) and are not part of the CI-critical set.
+echo "Running: issue-driver-bot-review.sh"
+bash "${HERE}/issue-driver-bot-review.sh"
+echo "PASS: issue-driver-bot-review.sh"
+
+echo "Running: review-checkpoint.sh"
+bash "${HERE}/review-checkpoint.sh"
+echo "PASS: review-checkpoint.sh"
+
 echo "Running: issue-driver-worktree-trust.sh"
 bash "${HERE}/issue-driver-worktree-trust.sh"
 echo "PASS: issue-driver-worktree-trust.sh"
