@@ -101,9 +101,12 @@ provider の rate limit（`Rate limit exceeded. Please try again later.`）で�
 
 アカウント単位の quota/billing 枯渇（`spending-limit`、out of credits 等）は
 一過性の rate limit と違い、同じ provider の他モデルに切り替えても解消しないため、
-その provider を残りのラウンドから外します。環境エラーと quota/billing 枯渇だけで
-全ラウンドが潰えた場合は、ドライバのバグではなく環境側の失敗としてバグ報告に
-記録します（#276）。
+その provider を残りのラウンドから外します。OpenCode の無料枠の枯渇
+（`Free usage limit reached.`）もアカウント単位で全モデルに共通なので同じ扱いです
+（#1072。メッセージは rate limit watchdog にも一致するため、opencode の再試行を
+待たずにラウンドを打ち切る #653 の挙動は保たれます）。環境エラーと
+quota/billing 枯渇だけで全ラウンドが潰えた場合は、ドライバのバグではなく環境側の
+失敗としてバグ報告に記録します（#276）。
 
 ## エージェントとの契約
 

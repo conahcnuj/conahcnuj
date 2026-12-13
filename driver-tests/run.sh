@@ -59,4 +59,11 @@ echo "Running: conahcnuj-already-resolved.sh"
 bash "${HERE}/conahcnuj-already-resolved.sh"
 echo "PASS: conahcnuj-already-resolved.sh"
 
+# Regression test for issue #1072: OpenCode's free-tier usage limit is
+# account-level, so the provider must be dropped after the first round instead
+# of burning the whole free list and blaming the driver.
+echo "Running: conahcnuj-free-usage-limit.sh"
+bash "${HERE}/conahcnuj-free-usage-limit.sh"
+echo "PASS: conahcnuj-free-usage-limit.sh"
+
 echo "All tests passed"
