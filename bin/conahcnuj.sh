@@ -1242,10 +1242,11 @@ persist_missing_model() {
 # retry backoff.
 #
 # A round that dies on account-level quota/billing exhaustion
-# ("spending-limit", out of credits) is provider-level like an environment
-# error, not model-level and not a transient rate limit: every model of the
-# same provider bills the same account, so the rest of that provider is
-# skipped instead of burning a round per model (#276).
+# ("spending-limit", out of credits, OpenCode's free-tier usage limit) is
+# provider-level like an environment error, not model-level and not a
+# transient rate limit: every model of the same provider bills the same
+# account, so the rest of that provider is skipped instead of burning a round
+# per model (#276, #1072).
 #
 # A round that dies because the model itself is gone (deprecated, removed,
 # unavailable) says nothing about the provider: only that model is remembered

@@ -100,6 +100,7 @@ API リトライ待ちの省略に切り替える。
 | `MOCK_OPENCODE_DEPRECATED` | 指定モデルを「モデル自体が消失（deprecated / 削除 / 利用不可）」で失敗させる（`conahcnuj-missing-models` 再現） |
 | `MOCK_OPENCODE_RATE_LIMIT` | 指定モデルを provider の rate limit で打ち切る（`conahcnuj-rate-limit` 再現） |
 | `MOCK_OPENCODE_QUOTA` | 指定モデルを provider の quota/billing 枯渇で失敗させる（`conahcnuj-env-failure` の scenario 3 再現。provider ごと落とす） |
+| `MOCK_OPENCODE_FREE_USAGE_LIMIT`（別名 `MOCK_OPENCODE_FREE_LIMIT` / `MOCK_OPENCODE_FREE_USAGE`） | 指定モデルを OpenCode の無料枠枯渇（`Free usage limit reached.`）で失敗させる。アカウント単位の quota/billing 枯渇として provider ごと落とす（`conahcnuj-free-usage-limit` 再現。#1072） |
 | `MOCK_OPENCODE_MESSAGE_ONLY` | 作業ツリー無変更 + `.commit-msg` のみのラウンドを再現 |
 | `MOCK_OPENCODE_NOOP` | 指定モデルを no-op（実装を省略した振る舞い）にする |
 | `MOCK_OPENCODE_SESSION_ID` | モックが返す `sessionID` |

@@ -39,10 +39,10 @@ OPENCODE_ROUND_MODEL_GONE="false"
 
 # Whether the round that just finished died because the provider's
 # account-level quota or billing is exhausted ("spending-limit", out of
-# credits, ...). Every model of the same provider bills the same account, so
-# unlike a transient rate limit no other model of that provider can succeed:
-# the driver gives up on the whole provider (#276). opencode_run sets it for
-# every round.
+# credits, OpenCode's free-tier usage limit, ...). Every model of the same
+# provider bills the same account, so unlike a transient rate limit no other
+# model of that provider can succeed: the driver gives up on the whole
+# provider (#276, #1072). opencode_run sets it for every round.
 OPENCODE_ROUND_QUOTA_EXHAUSTED="false"
 
 # Whether the round that just finished was cut short by a provider rate limit.
@@ -393,15 +393,21 @@ opencode_round_is_environment() {
 # True when the round carries provider account-level quota/billing
 # exhaustion ("spending-limit", out of credits, ...): the account cannot pay
 # for any model of that provider, so no other model of the same provider can
-# succeed and the driver gives up on the whole provider (#276). Unlike the
+# succeed and the driver gives up on the whole provider (#276). OpenCode's
+# free-tier usage limit ("Free usage limit reached. ... subscribe to OpenCode
+# Go") belongs here too: it is the whole account's free allowance, not one
+# model's, so every other model of the same provider reports it as well (the
+# run that filed #1072 burned the entire free-model list on it). Unlike the
 # transient quota wording a rate limit retries through ("quota exceeded",
-# "usage limit", HTTP 429), these errors do not clear by switching models or
-# waiting out a backoff. Args: output_file [err_file]. Like
-# opencode_round_is_environment, text events are ignored on purpose: a model
-# that merely writes the words is not quota-exhausted.
+# HTTP 429), these errors do not clear by switching models or waiting out a
+# backoff. The rate-limit watchdog still matches the same message, so the
+# round is aborted at once instead of waiting for opencode's retry loop
+# (#653). Args: output_file [err_file]. Like opencode_round_is_environment,
+# text events are ignored on purpose: a model that merely writes the words is
+# not quota-exhausted.
 opencode_round_is_quota_exhausted() {
   local output_file="${1}" err_file="${2:-}"
-  local pattern='spending.limit|out of credits|exceeded your current quota|insufficient (credits|quota|funds)|payment required|billing|delinquent|insufficient_quota|quota_exceeded|hard_limit|credit_balance'
+  local pattern='spending.limit|out of credits|exceeded your current quota|insufficient (credits|quota|funds)|payment required|billing|delinquent|insufficient_quota|quota_exceeded|hard_limit|credit_balance|free usage limit|free_usage_limit|freeusagelimit|free-tier.*(limit|quota|exhaust)'
   if [[ -f "${output_file}" ]] && grep -F '"type":"error"' "${output_file}" 2>/dev/null | grep -Eiq "${pattern}"; then
     return 0
   fi
@@ -594,11 +600,14 @@ opencode_run() {
     if [[ " ${MOCK_OPENCODE_RATE_LIMIT:-} " == *" ${model} "* ]]; then
       OPENCODE_ROUND_RATE_LIMITED="true"
     fi
-    # OpenCode's free-tier usage limit behaves like a rate limit: try the
-    # next model immediately without dropping the provider (#653).
+    # OpenCode's free-tier usage limit is account-level: every model of the
+    # provider reports it, so it is quota/billing exhaustion and the provider
+    # is dropped (#1072, same diagnosis as #276). The rate-limit watchdog
+    # still aborts the round immediately on the message, so #653's no-hang fix
+    # stays in place.
     for _free_var in MOCK_OPENCODE_FREE_USAGE_LIMIT MOCK_OPENCODE_FREE_LIMIT MOCK_OPENCODE_FREE_USAGE; do
       if [[ " ${!_free_var:-} " == *" ${model} "* ]]; then
-        OPENCODE_ROUND_RATE_LIMITED="true"
+        OPENCODE_ROUND_QUOTA_EXHAUSTED="true"
       fi
     done
     unset _free_var
@@ -646,7 +655,7 @@ opencode_run() {
         printf 'partial change from %s\n' "${model}" >> "${workdir}/conahcnuj.mock"
       fi
       if [[ " ${MOCK_OPENCODE_FREE_USAGE_LIMIT:-} ${MOCK_OPENCODE_FREE_LIMIT:-} ${MOCK_OPENCODE_FREE_USAGE:-} " == *" ${model} "* ]]; then
-        echo "opencode: mock free usage limit for ${model} (rate limit; round stops immediately)" >&2
+        echo "opencode: mock free usage limit for ${model} (quota/billing exhaustion; round stops immediately)" >&2
       elif [[ "${OPENCODE_ROUND_INPUT_CANCELLED}" == "true" ]]; then
         echo "opencode: mock cancelled input for ${model} (round stops immediately)" >&2
       elif [[ "${OPENCODE_ROUND_RATE_LIMITED}" == "true" ]]; then
