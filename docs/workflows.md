@@ -223,11 +223,16 @@ curl -fsSL https://raw.githubusercontent.com/conahcnuj/conahcnuj/main/.github/wo
 - `auto-merge.yml`: `owner-approved-auto-merge.yml` を呼び出し、owner の approve を
   受けてマージする
 
-`uses:` を full-length SHA にピン留めすると、ワークフローだけでなく**ドライバの
-ソースもその SHA に固定**されます。ドライバ／`gh-app` の修正はピンを更新するまで
-届かず、同じバグ報告が繰り返されます（#1053 / #1055 / #1063 / #1065 はすべて
-ピン留めした古い `setup-git.sh` が原因）。ピン留めする場合は Dependabot などで
-`conahcnuj/conahcnuj` の更新を追従させるか、テンプレートどおり `@main` を使います。
+`uses:` を full-length SHA にピン留めすると呼び出される `issue-driver.yml` の
+内容はその SHA に固定されますが、**ドライバのソース（`bin/` / `lib/` /
+`gh-app/` / `install.ps1`）は固定されません**。cross-repo 実行では
+`driver_ref`（既定 `main`）のドライバを checkout して配備するため、`driver_ref`
+に対応した workflow を呼び出していればドライバの修正が届きます（#1081）。
+以前は workflow の SHA がドライバのソースも固定していたため、ピン留めした古い
+`setup-git.sh` や quota 判定が原因で同じバグ報告が繰り返されていました
+（#1053 / #1055 / #1063 / #1065 / #1075 / #1081）。`#1081` より前の SHA に
+ピン留めしたままだと従来どおり届かないので、`@main` を使うか pin を更新して
+ください。ドライバ側も固定したい場合は `with: driver_ref: <SHA>` を指定します。
 
 `secrets: inherit` は caller と同じ organization / enterprise 内の reusable
 workflow でしか使えないため、テンプレートでは secret を**個別に**渡します

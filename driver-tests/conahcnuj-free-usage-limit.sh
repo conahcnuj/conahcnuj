@@ -108,6 +108,15 @@ printf '%s\n' '{"type": "error", "error": {"name": "APIError", "data": {"message
 opencode_round_is_quota_exhausted "${F}" "${E}" || { echo "FAIL: spaced-json free-tier usage limit was not classified as quota exhaustion"; exit 1; }
 opencode_round_is_rate_limited "${F}" "${E}" || { echo "FAIL: spaced-json free-tier usage limit no longer trips the rate-limit watchdog"; exit 1; }
 
+# The shipping opencode 2.x event shape is `{"type":"error",...,"error":{"type":
+# "provider.free-limit","message":"..."}}` -- no `name` / `data.message` nesting.
+# Cover it explicitly: the old test shapes alone let a stale driver (the one
+# pinned by the caller in #1081) misread quota exhaustion as a rate limit.
+printf '%s\n' '{"type":"error","timestamp":1797507733974,"sessionID":"ses_d7c30a64dffeZ3rcwQAhFVb3sB","error":{"type":"provider.free-limit","message":"Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."}}' > "${F}"
+: > "${E}"
+opencode_round_is_quota_exhausted "${F}" "${E}" || { echo "FAIL: the v2 provider.free-limit error event was not classified as quota exhaustion"; exit 1; }
+opencode_round_is_rate_limited "${F}" "${E}" || { echo "FAIL: the v2 provider.free-limit error event no longer trips the rate-limit watchdog"; exit 1; }
+
 # Words in a model's own text must not count: the classification keys off
 # error events / error log lines only.
 printf '%s\n' '{"type":"text","part":{"type":"text","text":"Free usage limit reached"}}' > "${F}"

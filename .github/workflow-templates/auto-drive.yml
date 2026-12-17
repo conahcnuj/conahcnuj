@@ -31,9 +31,11 @@ jobs:
         github.event.review.user.type != 'Bot' &&
         github.event.review.state != 'approved'
       )
-    # `@main` keeps the driver source current. If you pin a full-length SHA,
-    # remember that it also pins the driver (`bin/` / `gh-app/` / `lib/`) that
-    # the reusable workflow checks out, so bump it to receive driver fixes.
+    # `@main` keeps the workflow current. A full-length SHA is fine too: since
+    # #1081 the reusable workflow checks out the driver (`bin/` / `lib/` /
+    # `gh-app/` / `install.ps1`) from its `driver_ref` input (default `main`),
+    # so pinning the YAML no longer freezes the driver. Pass `driver_ref` if
+    # you also want to pin the driver code.
     uses: conahcnuj/conahcnuj/.github/workflows/issue-driver.yml@main
     with:
       number: ${{ github.event.pull_request.number || github.event.issue.number || (github.event.inputs.number && fromJSON(github.event.inputs.number)) }}
