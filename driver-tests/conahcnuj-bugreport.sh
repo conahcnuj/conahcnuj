@@ -159,6 +159,7 @@ grep -q "conahcnuj/conahcnuj#753" "${ROOT}/captured-body-cross.txt" && { echo "F
 grep -q '\\u0009' "${ROOT}/payload.json" || { echo "FAIL: tab was not escaped in the bug-report payload"; exit 1; }
 grep -q '\\u000d' "${ROOT}/payload.json" || { echo "FAIL: carriage return was not escaped in the bug-report payload"; exit 1; }
 grep -q '\\u001b' "${ROOT}/payload.json" || { echo "FAIL: escape byte was not escaped in the bug-report payload"; exit 1; }
+grep -q '"draft":true' "${ROOT}/payload.json" || { echo "FAIL: bug report issue was not created as a draft"; exit 1; }
 grep -q '[[:cntrl:]]' "${ROOT}/payload.json" && { echo "FAIL: a raw control byte reached the bug-report payload"; exit 1; }
 
 # --- unit: the rendered model log reaches the run log -----------------------
