@@ -379,7 +379,7 @@ opencode_round_is_environment() {
   local file="${1}" err_file="${2:-}"
   [[ -f "${file}" ]] || return 1
   local signals
-  signals="$(grep -F '"type":"error"' "${file}" 2>/dev/null || true)"
+  signals="$(grep -E '"type"[[:space:]]*:[[:space:]]*"(session\.)?error"' "${file}" 2>/dev/null || true)"
   if [[ -n "${err_file}" && -f "${err_file}" ]]; then
     signals+=$'\n'"$(grep -E 'level=ERROR' "${err_file}" 2>/dev/null || true)"
   fi
@@ -408,7 +408,7 @@ opencode_round_is_environment() {
 opencode_round_is_quota_exhausted() {
   local output_file="${1}" err_file="${2:-}"
   local pattern='spending.limit|out of credits|exceeded your current quota|insufficient (credits|quota|funds)|payment required|billing|delinquent|insufficient_quota|quota_exceeded|hard_limit|credit_balance|free usage limit|free_usage_limit|freeusagelimit|free-tier.*(limit|quota|exhaust)'
-  if [[ -f "${output_file}" ]] && grep -F '"type":"error"' "${output_file}" 2>/dev/null | grep -Eiq "${pattern}"; then
+  if [[ -f "${output_file}" ]] && grep -E '"type"[[:space:]]*:[[:space:]]*"(session\.)?error"' "${output_file}" 2>/dev/null | grep -Eiq "${pattern}"; then
     return 0
   fi
   if [[ -n "${err_file}" && -f "${err_file}" ]] && grep -Eiq "${pattern}" "${err_file}" 2>/dev/null; then
@@ -440,7 +440,7 @@ opencode_round_is_time_budget_exhausted() {
 opencode_round_is_model_gone() {
   local file="${1}"
   [[ -f "${file}" ]] || return 1
-  grep -F '"type":"error"' "${file}" 2>/dev/null |
+  grep -E '"type"[[:space:]]*:[[:space:]]*"(session\.)?error"' "${file}" 2>/dev/null |
     grep -Eiq 'model .*is unavailable|has been deprecated|is deprecated|no longer supported|model not found|no such model|unknown model|does not exist|Model unavailable|provider\.no-route|provider no route|no route to (this )?model'
 }
 
@@ -457,7 +457,7 @@ opencode_round_is_model_gone() {
 opencode_round_is_rate_limited() {
   local output_file="${1}" err_file="${2:-}"
   local pattern='rate limit|rate_limit|too many requests|too_many_requests|please try again later|retry-after|retry after|quota exceeded|usage limit|resource_exhausted|rate_limit_exceeded|\b429\b'
-  if [[ -f "${output_file}" ]] && grep -F '"type":"error"' "${output_file}" 2>/dev/null | grep -Eiq "${pattern}"; then
+  if [[ -f "${output_file}" ]] && grep -E '"type"[[:space:]]*:[[:space:]]*"(session\.)?error"' "${output_file}" 2>/dev/null | grep -Eiq "${pattern}"; then
     return 0
   fi
   if [[ -n "${err_file}" && -f "${err_file}" ]] && grep -Eiq "${pattern}" "${err_file}" 2>/dev/null; then
@@ -475,7 +475,7 @@ opencode_round_is_rate_limited() {
 opencode_round_is_input_cancelled() {
   local output_file="${1}" err_file="${2:-}"
   local pattern='Cancelled a request for input this run cannot answer|cannot answer: .* (Web Search|web search)'
-  if [[ -f "${output_file}" ]] && grep -F '"type":"error"' "${output_file}" 2>/dev/null | grep -Eiq "${pattern}"; then
+  if [[ -f "${output_file}" ]] && grep -E '"type"[[:space:]]*:[[:space:]]*"(session\.)?error"' "${output_file}" 2>/dev/null | grep -Eiq "${pattern}"; then
     return 0
   fi
   if [[ -n "${err_file}" && -f "${err_file}" ]] && grep -Eiq "${pattern}" "${err_file}" 2>/dev/null; then

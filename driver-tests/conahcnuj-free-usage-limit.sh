@@ -100,6 +100,14 @@ printf '%s\n' 'timestamp=2026-12-12T02:01:00.000Z level=ERROR run=abc message="s
 : > "${F}"
 opencode_round_is_quota_exhausted "${F}" "${E}" || { echo "FAIL: the free-tier usage limit on stderr was not classified as quota exhaustion"; exit 1; }
 
+# Spaced JSON (some serializers emit `"type": "error"`) must still be
+# classified: missing it misreads quota exhaustion as a plain rate limit and
+# burns the whole provider's model list (#1072).
+printf '%s\n' '{"type": "error", "error": {"name": "APIError", "data": {"message": "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."}}}' > "${F}"
+: > "${E}"
+opencode_round_is_quota_exhausted "${F}" "${E}" || { echo "FAIL: spaced-json free-tier usage limit was not classified as quota exhaustion"; exit 1; }
+opencode_round_is_rate_limited "${F}" "${E}" || { echo "FAIL: spaced-json free-tier usage limit no longer trips the rate-limit watchdog"; exit 1; }
+
 # Words in a model's own text must not count: the classification keys off
 # error events / error log lines only.
 printf '%s\n' '{"type":"text","part":{"type":"text","text":"Free usage limit reached"}}' > "${F}"
