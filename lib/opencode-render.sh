@@ -1174,7 +1174,7 @@ render_event() {
     text) render_block_text ;;
     reasoning) render_block_reasoning ;;
     tool_use) render_block_tool ;;
-    error) render_block_error ;;
+    error|session.error) render_block_error ;;
     *)
       # step_start / step_finish and anything new: bookkeeping, not content.
       ;;
