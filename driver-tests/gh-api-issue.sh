@@ -488,6 +488,42 @@ test_create_issue() {
   [[ "${out}" == "25" ]]
 }
 
+# Bug report issues are filed as drafts so an abnormal-exit report does not land
+# as a published issue before a maintainer reviews it. The draft flag must reach
+# the payload, and omitting it must not add the field.
+test_create_issue_draft() {
+  local payload_file payload
+  payload_file="$(mktemp)"
+  (
+    gh_api_call() {
+      printf '%s' "${3}" > "${payload_file}"
+      printf '{"number":25}'
+    }
+    gh_api_create_issue "conahcnuj" "conahcnuj" "Bug report" "details" "bug,os/ubuntu" "true"
+  ) >/dev/null
+  payload="$(cat "${payload_file}")"
+  rm -f "${payload_file}"
+  [[ "${payload}" == '{"title":"Bug report","body":"details","labels":["bug","os/ubuntu"],"draft":true}' ]] || {
+    echo "FAIL: draft create-issue payload: '${payload}'" >&2
+    exit 1
+  }
+
+  payload_file="$(mktemp)"
+  (
+    gh_api_call() {
+      printf '%s' "${3}" > "${payload_file}"
+      printf '{"number":25}'
+    }
+    gh_api_create_issue "conahcnuj" "conahcnuj" "Bug report" "details" "bug"
+  ) >/dev/null
+  payload="$(cat "${payload_file}")"
+  rm -f "${payload_file}"
+  [[ "${payload}" == '{"title":"Bug report","body":"details","labels":["bug"]}' ]] || {
+    echo "FAIL: non-draft create-issue payload: '${payload}'" >&2
+    exit 1
+  }
+}
+
 # A JSON string may not carry a raw control byte, so gh_api_escape turns every
 # one of them (tab, CR, ESC, BEL, DEL, ...) into a \u00XX escape on top of the
 # backslash / quote / line-break handling. GitHub enforces the rule by
@@ -606,6 +642,7 @@ test_requested_reviewers
 test_requested_reviewers_pretty
 test_post_comment
 test_create_issue
+test_create_issue_draft
 test_escape_control_chars
 test_create_issue_control_chars
 test_repo_admins_compact

@@ -824,7 +824,7 @@ report_bug_on_exit() {
     bug_labels="${bug_labels},os/ubuntu"
   fi
   echo "Driver exited abnormally (code ${code}); filing a bug report issue in ${owner}/${repo}." >&2
-  if num="$(gh_api_create_issue "${owner}" "${repo}" "${title}" "${body}" "${bug_labels}")"; then
+  if num="$(gh_api_create_issue "${owner}" "${repo}" "${title}" "${body}" "${bug_labels}" "true")"; then
     if [[ -n "${num}" ]]; then
       echo "Bug report issue #${num} created: https://github.com/${owner}/${repo}/issues/${num}" >&2
       BUG_REPORTED="1"
