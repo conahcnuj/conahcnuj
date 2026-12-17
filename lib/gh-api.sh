@@ -1057,14 +1057,19 @@ gh_api_labels_json() {
   printf '%s' "${out}" 2>/dev/null || true
 }
 
-# Create an issue. Args: owner repo title body. Output: issue number.
+# Create an issue. Args: owner repo title body [labels] [draft].
+# draft=true creates the issue as a draft (GitHub issue draft). Used for
+# driver bug reports so a failure report does not land as a published issue.
 gh_api_create_issue() {
   local owner="${1}" repo="${2}" title="${3}" body="${4}"
   shift 4 2>/dev/null || true
-  local labels_input=""
+  local labels_input="" draft="false"
   local arg
   for arg in "$@"; do
-    if [[ -n "${arg}" ]]; then
+    if [[ "${arg}" == "true" || "${arg}" == "false" ]]; then
+      # A bare boolean is the draft flag (labels are never just true/false).
+      draft="${arg}"
+    elif [[ -n "${arg}" ]]; then
       if [[ -z "${labels_input}" ]]; then
         labels_input="${arg}"
       else
@@ -1072,6 +1077,10 @@ gh_api_create_issue() {
       fi
     fi
   done
+  local draft_field=""
+  if [[ "${draft}" == "true" ]]; then
+    draft_field=",\"draft\":true"
+  fi
   local payload
   if [[ -n "${labels_input}" ]]; then
     local labels_json
@@ -1080,13 +1089,34 @@ gh_api_create_issue() {
     else
       labels_json="$(gh_api_labels_json "${labels_input}")"
     fi
-    payload="{\"title\":\"$(gh_api_escape "${title}")\",\"body\":\"$(gh_api_escape "${body}")\",\"labels\":${labels_json}}"
+    payload="{\"title\":\"$(gh_api_escape "${title}")\",\"body\":\"$(gh_api_escape "${body}")\",\"labels\":${labels_json}${draft_field}}"
   else
-    payload="{\"title\":\"$(gh_api_escape "${title}")\",\"body\":\"$(gh_api_escape "${body}")\"}"
+    payload="{\"title\":\"$(gh_api_escape "${title}")\",\"body\":\"$(gh_api_escape "${body}")\"${draft_field}}"
   fi
   local json
   json="$(gh_api_call POST "https://api.github.com/repos/${owner}/${repo}/issues" "${payload}")"
-  gh_api_json_num "${json}" "number"
+  local num
+  num="$(gh_api_json_num "${json}" "number")"
+  # If the API rejected a draft issue (repo issues do not support draft), retry
+  # without the draft field so the bug report is never lost over an unsupported
+  # field.
+  if [[ -z "${num}" && "${draft}" == "true" ]]; then
+    local payload_no_draft
+    if [[ -n "${labels_input}" ]]; then
+      local labels_json
+      if [[ "${labels_input}" == \[* ]]; then
+        labels_json="${labels_input}"
+      else
+        labels_json="$(gh_api_labels_json "${labels_input}")"
+      fi
+      payload_no_draft="{\"title\":\"$(gh_api_escape "${title}")\",\"body\":\"$(gh_api_escape "${body}")\",\"labels\":${labels_json}}"
+    else
+      payload_no_draft="{\"title\":\"$(gh_api_escape "${title}")\",\"body\":\"$(gh_api_escape "${body}")\"}"
+    fi
+    json="$(gh_api_call POST "https://api.github.com/repos/${owner}/${repo}/issues" "${payload_no_draft}")"
+    num="$(gh_api_json_num "${json}" "number")"
+  fi
+  printf '%s\n' "${num}" 2>/dev/null || true
 }
 
 # Merge a PR (SQUASH). Args: owner repo pr  (output: true/false)
