@@ -66,4 +66,11 @@ echo "Running: conahcnuj-free-usage-limit.sh"
 bash "${HERE}/conahcnuj-free-usage-limit.sh"
 echo "PASS: conahcnuj-free-usage-limit.sh"
 
+# Regression test for issue #1079: a CI run must hand the PR to the reviewer
+# and exit even when reviewDecision is null (no review submitted yet), instead
+# of waiting for a human until the job timeout.
+echo "Running: conahcnuj-ci-mode.sh"
+bash "${HERE}/conahcnuj-ci-mode.sh"
+echo "PASS: conahcnuj-ci-mode.sh"
+
 echo "All tests passed"
