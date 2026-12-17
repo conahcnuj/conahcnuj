@@ -1784,6 +1784,22 @@ log_review_handoff() {
   fi
 }
 
+# Hand the PR to the reviewer and finish a CI run. Interactive runs mark the
+# hand-off and keep waiting for the verdict; a CI run cannot wait for a human,
+# so it ends here and lets pull_request_review start the next run. Every path
+# that hands a PR over goes through this helper: a null reviewDecision (no
+# review submitted yet) must not leave the driver polling until the job
+# timeout (issue #1079).
+handoff_to_reviewer() {
+  local owner="${1}" repo="${2}" pr="${3}" reviewer="${4}"
+  request_review_from_owner "${owner}" "${repo}" "${pr}" || return 1
+  log_review_handoff "${owner}" "${repo}" "${pr}" "${reviewer}"
+  if [[ "${CI_MODE}" == "true" ]]; then
+    echo "CI mode: review requested; ending the run." >&2
+    exit 0
+  fi
+}
+
 # Resolve the human reviewer a run hands a PR to. An organisation cannot be
 # assigned as a reviewer ("Reviews may only be requested from collaborators"),
 # so when the repository owner is not itself an admin collaborator we pick the
@@ -2216,13 +2232,12 @@ ${summary}"
         echo "New review feedback arrived before the hand-off; addressing it in this run." >&2
         continue
       fi
-      if [[ "${decision}" != "null" && -n "${decision}" ]]; then
-        request_review_from_owner "${owner}" "${repo}" "${pr}" || exit 1
-        log_review_handoff "${owner}" "${repo}" "${pr}" "${REVIEWER:-${owner}}"
-        if [[ "${CI_MODE}" == "true" ]]; then
-          echo "CI mode: review requested; ending the run." >&2
-          exit 0
-        fi
+      # A null decision with open threads can mean the reviewer has not
+      # submitted a review yet, so interactive runs wait for that submission
+      # instead of asking again. A CI run has no one to wait for: hand the PR
+      # back and exit even when the decision is still null (#1079).
+      if [[ "${decision}" != "null" && -n "${decision}" ]] || [[ "${CI_MODE}" == "true" ]]; then
+        handoff_to_reviewer "${owner}" "${repo}" "${pr}" "${REVIEWER:-${owner}}" || exit 1
       fi
       handed_off="true"
       continue
@@ -2237,6 +2252,12 @@ ${summary}"
     # resumed run that finds the PR already requested and untouched comes here
     # too, which is what lets it stay with the reviewer across restarts.
     if [[ "${handed_off}" == "true" ]]; then
+      # No CI run may reach a human-wait loop: the pull_request_review trigger
+      # starts the next run, so this one has already delivered its part.
+      if [[ "${CI_MODE}" == "true" ]]; then
+        echo "CI mode: PR #${pr} was already handed to the reviewer; ending the run." >&2
+        exit 0
+      fi
       echo "PR #${pr}: waiting for the reviewer's decision." >&2
       rate_limit_poll_sleep "${POLL_CONDITIONS_MIN}" "${POLL_CONDITIONS_MAX}"
       continue
@@ -2338,10 +2359,14 @@ ${summary}"
       echo "New review feedback arrived before the hand-off; addressing it in this run." >&2
       continue
     fi
-    # The constraints pass, so the PR is ready for a human: hand it over. The
-    # run does not end here; the next loop iteration waits for the verdict.
+    # The constraints pass, so the PR is ready for a human: hand it over. An
+    # interactive run then waits for the verdict; a CI run exits below.
     if [[ "${decision}" == "null" || -z "${decision}" ]]; then
-      if [[ -z "${unresolved_threads}" ]]; then
+      # A null decision can mean a reviewer is still composing a review. That
+      # wait only makes sense when a human is attached to this run: in CI it
+      # would leave the job polling until the Actions timeout with no review
+      # request ever sent (#1079).
+      if [[ -z "${unresolved_threads}" ]] && [[ "${CI_MODE}" != "true" ]]; then
         if [[ "${CONAHCNUJ_VERBOSE:-0}" == "1" || "${CONAHCNUJ_VERBOSE:-}" == "true" || "${CONAHCNUJ_DEBUG:-0}" == "1" || "${CONAHCNUJ_DEBUG:-}" == "true" || "${VERBOSE:-0}" == "1" || "${VERBOSE:-}" == "true" ]]; then
           echo "PR #${pr}: reviewer has an unfinished (unsubmitted) review; waiting for it to be submitted." >&2
         fi
@@ -2349,12 +2374,7 @@ ${summary}"
         continue
       fi
     fi
-    request_review_from_owner "${owner}" "${repo}" "${pr}" || exit 1
-    log_review_handoff "${owner}" "${repo}" "${pr}" "${REVIEWER:-${owner}}"
-    if [[ "${CI_MODE}" == "true" ]]; then
-      echo "CI mode: review requested; ending the run." >&2
-      exit 0
-    fi
+    handoff_to_reviewer "${owner}" "${repo}" "${pr}" "${REVIEWER:-${owner}}" || exit 1
     handed_off="true"
     continue
   done
