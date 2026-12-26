@@ -266,12 +266,22 @@ gh_api_graphql() {
   # branch or a PR sets 201). The stale 201 then looked like a GraphQL HTTP
   # error and a perfectly good payload was discarded, which is how a live PR
   # ended up reported as passing (issue #253).
-  local json http_code bodyfile
+  local json http_code bodyfile call_status
   bodyfile="$(mktemp)"
-  gh_api_call POST "${GH_APP_API_BASE:-https://api.github.com}/graphql" "${payload}" > "${bodyfile}" || true
+  call_status=0
+  gh_api_call POST "${GH_APP_API_BASE:-https://api.github.com}/graphql" "${payload}" > "${bodyfile}" || call_status=1
   json="$(cat "${bodyfile}")"
   rm -f "${bodyfile}"
   http_code="${GH_API_LAST_HTTP_CODE:-}"
+  # A transport failure with no HTTP response at all (e.g. curl exit 6 from a
+  # DNS outage) leaves http_code empty and the body blank. Propagate that as a
+  # failure instead of an empty successful GraphQL reply: that empty reply is
+  # what let resume_pr read a PR with no head and check out an empty branch
+  # (issue #867). gh_api_call already printed curl's diagnostics on stderr.
+  if [[ ${call_status} -ne 0 && -z "${http_code}" ]]; then
+    echo "GraphQL call failed with no HTTP response." >&2
+    return 1
+  fi
   # Only 2xx responses carry a GraphQL payload; anything else is a transport or
   # gateway error and its body is not a JSON document. 201 is accepted for the
   # same reason gh_api_call accepts it: a POST that came back "Created" is still

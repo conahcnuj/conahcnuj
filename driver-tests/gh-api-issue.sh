@@ -399,6 +399,19 @@ test_graphql_http_status() {
   [[ "${out}" == "failed" ]] || { echo "FAIL: a 500 GraphQL response was accepted"; exit 1; }
 }
 
+# A transport failure with no HTTP response (curl exit 6 from a DNS outage)
+# must propagate out of gh_api_graphql instead of returning an empty successful
+# GraphQL reply: that empty reply made resume_pr read an OPEN PR with no head
+# and check out an empty branch (issue #867).
+test_graphql_transport_failure() {
+  local out
+  out="$(
+    gh_api_call() { GH_API_LAST_HTTP_CODE=""; return 1; }
+    GH_API_TEST_MODE=0 gh_api_graphql "query { viewer { login } }" 2>/dev/null || printf 'failed'
+  )"
+  [[ "${out}" == "failed" ]] || { echo "FAIL: a transport-level GraphQL failure was accepted"; exit 1; }
+}
+
 # A conditions read that fails must be reported as a failure, never as an empty
 # (passing) PR payload: the driver retries instead of assuming the constraints
 # were satisfied (issue #253).
@@ -729,6 +742,7 @@ test_update_pr
 test_request_review
 test_http_status
 test_graphql_http_status
+test_graphql_transport_failure
 test_fetch_pr_conditions_read_failure
 test_requested_reviewers
 test_requested_reviewers_pretty
