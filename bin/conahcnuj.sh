@@ -46,6 +46,9 @@
 #   CONAHCNUJ_BRANCH_FETCH_RETRY_PAUSE  pause between the retries of a
 #                            just-created branch's fetch (default: 2 s; 0
 #                            disables the pause)
+#   CONAHCNUJ_API_RETRY_PAUSE  pause between retries of a GitHub API call that
+#                            failed at the transport layer with no HTTP
+#                            response (default: 2 s; 0 disables the pause)
 #   CONAHCNUJ_POLL_CONDITIONS_MIN/MAX  rate-limited poll window (default 15/60 s)
 #   CONAHCNUJ_COMMIT_MODEL   Co-Authored-By trailer value; when unset, the
 #                            driver uses the plugin label (provider
@@ -895,6 +898,13 @@ clear_merge_state() {
 # run (the stopped run files a bug report, issue #115).
 checkout_branch_head() {
   local branch="${1}"
+  # An empty branch name makes `git fetch origin ""` silently fetch HEAD and
+  # `git checkout -B "" "origin/"` die with "not a commit" (exit 128). Refuse
+  # it here so a failed PR-state lookup can never reach git as an empty head.
+  if [[ -z "${branch}" ]]; then
+    echo "ERROR: empty branch name; refusing to fetch HEAD as a branch." >&2
+    return 1
+  fi
   # git's own output goes to stderr: callers capture this script's stdout, and
   # `git checkout -B <b> origin/<b>` prints "branch '<b>' set up to track ..."
   # to stdout, which would be captured as part of a branch name.
@@ -1052,6 +1062,10 @@ ensure_issue_branch() {
 # Check out an existing PR's head branch (resume path).
 ensure_pr_branch_head() {
   local owner="${1}" repo="${2}" head="${3}"
+  if [[ -z "${head}" ]]; then
+    echo "ERROR: PR head branch is empty; refusing to check out an unknown branch." >&2
+    return 1
+  fi
   echo "Checking out PR head branch ${head}..." >&2
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
     clear_merge_state
@@ -2503,7 +2517,10 @@ start_issue() {
 resume_pr() {
   local owner="${1}" repo="${2}" pr="${3}"
   local ps state title_b64 body_b64 head base closes title body draft
-  ps="$(gh_api_fetch_pr_state "${owner}" "${repo}" "${pr}")"
+  if ! ps="$(gh_api_fetch_pr_state "${owner}" "${repo}" "${pr}")"; then
+    echo "ERROR: could not read PR #${pr} state; refusing to resume with an unknown head." >&2
+    exit 1
+  fi
   state="$(printf '%s' "${ps}" | cut -d'|' -f2)"
   title_b64="$(printf '%s' "${ps}" | cut -d'|' -f3)"
   body_b64="$(printf '%s' "${ps}" | cut -d'|' -f4)"
@@ -2519,7 +2536,7 @@ resume_pr() {
   # a real description from the linked issue so the resumed PR gets a written body.
   if [[ -n "${closes}" ]] && [[ "${body}" == "Closes #${closes}" || "${body}" == "Closes #${closes}"$'\n' ]]; then
     local iss iss_body
-    iss="$(gh_api_fetch_issue "${owner}" "${repo}" "${closes}")"
+    iss="$(gh_api_fetch_issue "${owner}" "${repo}" "${closes}" || true)"
     iss_body="$(gh_api_unescape "$(printf '%s' "${iss}" | cut -d'|' -f2 | gh_api_unb64)")"
     if [[ -n "${iss_body}" ]]; then
       iss_body="$(strip_closing_references "${iss_body}")"
@@ -2537,12 +2554,16 @@ resume_pr() {
       echo "PR #${pr} is closed without merge. Nothing to do." >&2
       exit 0
       ;;
-    OPEN|"") ;;
+    OPEN) ;;
     *)
       echo "ERROR: unknown PR state: ${state}" >&2
       exit 1
       ;;
   esac
+  if [[ -z "${head}" ]]; then
+    echo "ERROR: PR #${pr} has no head branch; refusing to resume." >&2
+    exit 1
+  fi
 
   ensure_pr_branch_head "${owner}" "${repo}" "${head}"
   # The PR's still-open review threads are gathered here, once, instead of
@@ -2655,7 +2676,10 @@ main() {
   fi
 
   local issue is_pr
-  issue="$(gh_api_fetch_issue "${owner}" "${repo}" "${input}")"
+  if ! issue="$(gh_api_fetch_issue "${owner}" "${repo}" "${input}")"; then
+    echo "ERROR: could not read issue/PR #${input}; aborting." >&2
+    exit 1
+  fi
   is_pr="$(printf '%s' "${issue}" | cut -d'|' -f4)"
   if [[ "${is_pr}" == "true" ]]; then
     echo "Input #${input} is a pull request; resuming it in place." >&2

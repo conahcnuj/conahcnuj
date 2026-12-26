@@ -399,6 +399,19 @@ test_graphql_http_status() {
   [[ "${out}" == "failed" ]] || { echo "FAIL: a 500 GraphQL response was accepted"; exit 1; }
 }
 
+# A transport failure with no HTTP response (curl exit 6 from a DNS outage)
+# must propagate out of gh_api_graphql instead of returning an empty successful
+# GraphQL reply: that empty reply made resume_pr read an OPEN PR with no head
+# and check out an empty branch (issue #867).
+test_graphql_transport_failure() {
+  local out
+  out="$(
+    gh_api_call() { GH_API_LAST_HTTP_CODE=""; return 1; }
+    GH_API_TEST_MODE=0 gh_api_graphql "query { viewer { login } }" 2>/dev/null || printf 'failed'
+  )"
+  [[ "${out}" == "failed" ]] || { echo "FAIL: a transport-level GraphQL failure was accepted"; exit 1; }
+}
+
 # A conditions read that fails must be reported as a failure, never as an empty
 # (passing) PR payload: the driver retries instead of assuming the constraints
 # were satisfied (issue #253).
@@ -623,6 +636,98 @@ test_merge_pr() {
   gh_api_merge_pr "conahcnuj" "conahcnuj" 15 < <(printf '%s\n' '{}' '{}')
 }
 
+# A failed PR-state read used to produce a full line of empty fields, which
+# resume_pr accepted as an OPEN PR with an empty head and then handed to git
+# checkout (git fetch origin "" fetched HEAD; git checkout -B "" "origin/" died
+# with exit 128, issue #867). The helper must fail instead.
+test_fetch_pr_state_read_failure() {
+  local out
+  out="$(
+    gh_api_graphql() { return 1; }
+    GH_API_TEST_MODE=0 gh_api_fetch_pr_state "conahcnuj" "conahcnuj" 867 2>/dev/null || printf 'failed'
+  )"
+  [[ "${out}" == "failed" ]] || { echo "FAIL: a failed PR-state read produced '${out}'"; exit 1; }
+}
+
+test_fetch_pr_state_empty_payload() {
+  local out
+  out="$(printf '\n' | gh_api_fetch_pr_state "conahcnuj" "conahcnuj" 867 2>/dev/null || printf 'failed')"
+  [[ "${out}" == "failed" ]] || { echo "FAIL: an empty PR-state payload produced '${out}'"; exit 1; }
+}
+
+# The issue/PR auto-detection GET must propagate a transport failure too,
+# instead of making main treat the input as a non-PR with empty title/body.
+test_fetch_issue_call_failure() {
+  local out
+  out="$(
+    gh_api_call() { return 1; }
+    GH_API_TEST_MODE=0 gh_api_fetch_issue "conahcnuj" "conahcnuj" 867 2>/dev/null || printf 'failed'
+  )"
+  [[ "${out}" == "failed" ]] || { echo "FAIL: a failed issue read produced '${out}'"; exit 1; }
+}
+
+# A transient DNS outage (curl exit 6, no HTTP response) is retried instead of
+# killing the run on the first hiccup; a persistent outage still fails with
+# curl's diagnostics on stderr and does not leak a stale status/body.
+test_api_call_transient_retry() {
+  local bindir errfile calls status count
+  bindir="$(mktemp -d)"
+  errfile="$(mktemp)"
+  calls="${bindir}/calls"
+  : > "${calls}"
+  # The stub records each curl invocation in ${MOCK_CURL_CALLS}; a first-attempt
+  # failure or an always-failing transport produces curl exit 6 with no headers.
+  cat > "${bindir}/curl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${MOCK_CURL_CALLS}"
+attempt="$(wc -l < "${MOCK_CURL_CALLS}")"
+if [[ "${MOCK_CURL_FAIL_FIRST:-0}" == "1" && "${attempt}" -eq 1 ]] || [[ "${MOCK_CURL_ALWAYS_FAIL:-0}" == "1" ]]; then
+  echo "curl: (6) Could not resolve host: api.github.com" >&2
+  exit 6
+fi
+headerfile="" bodyfile="" prev=""
+for arg in "$@"; do
+  case "${prev}" in
+    -D) headerfile="${arg}" ;;
+    -o) bodyfile="${arg}" ;;
+  esac
+  prev="${arg}"
+done
+printf 'HTTP/2 200\r\ncontent-type: application/json\r\n\r\n' > "${headerfile}"
+printf '{"ok":true}' > "${bodyfile}"
+EOF
+  chmod +x "${bindir}/curl"
+
+  status=0
+  (
+    export PATH="${bindir}:${PATH}"
+    export MOCK_CURL_CALLS="${calls}" CONAHCNUJ_API_RETRY_PAUSE=0
+    gh_api_get_token() { printf 'test-token\n'; }
+
+    export MOCK_CURL_FAIL_FIRST=1 MOCK_CURL_ALWAYS_FAIL=0
+    out="$(GH_API_TEST_MODE=0 gh_api_call GET "https://api.github.com/repos/conahcnuj/conahcnuj/issues/867" 2>"${errfile}")"
+    [[ "${out}" == '{"ok":true}' ]] || { echo "FAIL: transient curl failure was not retried: '${out}'" >&2; cat "${errfile}" >&2; exit 1; }
+    count="$(wc -l < "${calls}")"
+    [[ "${count}" -eq 2 ]] || { echo "FAIL: expected 2 curl attempts, got ${count}" >&2; exit 1; }
+
+    : > "${calls}"
+    export MOCK_CURL_FAIL_FIRST=0 MOCK_CURL_ALWAYS_FAIL=1
+    output="$(mktemp)"
+    if GH_API_TEST_MODE=0 gh_api_call GET "https://api.github.com/repos/conahcnuj/conahcnuj/issues/867" > "${output}" 2>"${errfile}"; then
+      echo "FAIL: a persistent curl outage was reported as success" >&2
+      rm -f "${output}"
+      exit 1
+    fi
+    [[ ! -s "${output}" ]] || { echo "FAIL: a failed call leaked a body: '$(cat "${output}")'" >&2; rm -f "${output}"; exit 1; }
+    rm -f "${output}"
+    count="$(wc -l < "${calls}")"
+    [[ "${count}" -eq 3 ]] || { echo "FAIL: expected 3 curl attempts, got ${count}" >&2; exit 1; }
+    grep -q "no response, curl exit 6" "${errfile}" || { echo "FAIL: curl diagnostics missing: $(cat "${errfile}")" >&2; exit 1; }
+  ) || status=$?
+  [[ ${status} -eq 0 ]] || { cat "${errfile}"; exit 1; }
+  rm -rf "${bindir}" "${errfile}"
+}
+
 test_fetch_issue
 test_fetch_issue_is_pr
 test_get_repo
@@ -637,6 +742,7 @@ test_update_pr
 test_request_review
 test_http_status
 test_graphql_http_status
+test_graphql_transport_failure
 test_fetch_pr_conditions_read_failure
 test_requested_reviewers
 test_requested_reviewers_pretty
@@ -650,6 +756,10 @@ test_repo_admins_pretty
 test_repo_admins_empty
 test_repo_admins_single
 test_merge_pr
+test_fetch_pr_state_read_failure
+test_fetch_pr_state_empty_payload
+test_fetch_issue_call_failure
+test_api_call_transient_retry
 
 echo "All gh-api tests passed"
 # Reproduction for issue #940: an early-closing consumer must not make a helper
