@@ -138,7 +138,11 @@ gh_api_http_status() {
 
 # HTTP layer. Args: method url [request-body]
 # Real mode: performs the call; on 403/429 waits for the rate limit using
-# Retry-After / X-RateLimit-Reset headers and retries (max 5 tries).
+# Retry-After / X-RateLimit-Reset headers and retries (max 5 tries). A transport
+# failure that produced no HTTP response at all (e.g. a brief DNS outage,
+# curl exit 6) is retried up to 3 times with a short pause
+# (CONAHCNUJ_API_RETRY_PAUSE, default 2 s; 0 disables the pause) so a momentary
+# network hiccup does not abort an otherwise healthy run.
 # Test mode: echoes the single stdin "response" line unchanged.
 # A call that ends up without a 2xx says so on stderr: callers routinely throw
 # this function's stdout away and the response body is the only place GitHub
@@ -154,7 +158,8 @@ gh_api_call() {
     return 0
   fi
 
-  local token headers body code attempt curl_status detail
+  local token headers body code attempt transport_attempt curl_status detail
+  local retry_pause="${CONAHCNUJ_API_RETRY_PAUSE:-2}"
   token="$(gh_api_get_token)"
   headers="$(mktemp)"
   body="$(mktemp)"
@@ -169,9 +174,14 @@ gh_api_call() {
     printf '%s' "${data}" > "${datafile}" 2>/dev/null || true
   fi
   attempt=0
+  transport_attempt=0
   while [[ ${attempt} -lt 5 ]]; do
     attempt=$((attempt + 1))
     curl_status=0
+    # Each attempt starts with clean header/body files: a failed retry that
+    # wrote nothing must not leave the previous attempt's status or body behind.
+    : > "${headers}"
+    : > "${body}"
     local -a args=(
       -sS -D "${headers}" -o "${body}" -X "${method}"
       -H "Authorization: Bearer ${token}"
@@ -184,6 +194,13 @@ gh_api_call() {
     code="$(gh_api_http_status "${headers}")"
     if [[ "${code}" == "403" || "${code}" == "429" ]]; then
       rate_limit_wait "$(tr -d '\r' < "${headers}")"
+      continue
+    fi
+    if [[ "${curl_status}" -ne 0 && -z "${code}" && ${transport_attempt} -lt 2 ]]; then
+      transport_attempt=$((transport_attempt + 1))
+      if [[ "${retry_pause}" -gt 0 ]]; then
+        sleep "${retry_pause}"
+      fi
       continue
     fi
     break
@@ -321,7 +338,7 @@ gh_api_fetch_issue() {
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
     json="$(gh_api_read_line)"
   else
-    json="$(gh_api_call GET "https://api.github.com/repos/${owner}/${repo}/issues/${number}")"
+    json="$(gh_api_call GET "https://api.github.com/repos/${owner}/${repo}/issues/${number}")" || return 1
   fi
 
   local title body labels state_reason is_pr="false"
@@ -394,7 +411,7 @@ gh_api_fetch_pr_state() {
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
     json="$(gh_api_read_line)"
   else
-    json="$(gh_api_graphql "${query}")"
+    json="$(gh_api_graphql "${query}")" || return 1
   fi
 
   local state title body is_draft mergeable mss decision head base head_oid linked
@@ -413,6 +430,16 @@ gh_api_fetch_pr_state() {
   local refs_part
   refs_part="$(sed -n 's/.*"closingIssuesReferences".*"nodes":[[:space:]]*\(\[[^]]*\]\).*/\1/p' <<<"${json}")"
   linked="$(gh_api_json_num "${refs_part}" "number")"
+
+  # A failed or empty API response used to produce a full line of blank fields,
+  # which resume_pr read as an OPEN PR with an empty head and then tried to
+  # check out (git fetch origin "" fetched HEAD, git checkout -B "" "origin/"
+  # died with exit 128). Refuse to report a PR state without its essential
+  # fields so callers can stop with a clear error instead.
+  if [[ -z "${state}" || -z "${head}" ]]; then
+    echo "ERROR: PR #${number} state is unreadable (state='${state}', head='${head}')." >&2
+    return 1
+  fi
 
   printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
     "${number}" "${state}" "$(gh_api_b64 "${title}")" "$(gh_api_b64 "${body}")" \

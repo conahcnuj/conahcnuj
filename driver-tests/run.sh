@@ -79,4 +79,10 @@ echo "Running: conahcnuj-ci-mode.sh"
 bash "${HERE}/conahcnuj-ci-mode.sh"
 echo "PASS: conahcnuj-ci-mode.sh"
 
+# Regression test for issue #867: a failed PR-state read must stop cleanly
+# instead of checking out an empty head branch and dying with exit 128.
+echo "Running: conahcnuj-pr-state-failure.sh"
+bash "${HERE}/conahcnuj-pr-state-failure.sh"
+echo "PASS: conahcnuj-pr-state-failure.sh"
+
 echo "All tests passed"
