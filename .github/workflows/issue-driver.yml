@@ -27,10 +27,10 @@ on:
         required: false
         type: string
       driver_ref:
-        description: 'Ref of the driver repository to take bin/, lib/, gh-app/ and install.ps1 from. Defaults to main so a caller that pins this workflow YAML still gets driver fixes; see #1081.'
+        description: 'Immutable ref (commit SHA) of the driver repository to take bin/, lib/, gh-app/ and install.ps1 from. Defaults to github.sha.'
         required: false
         type: string
-        default: main
+        default: ${{ github.sha }}
       environment:
         description: 'Environment holding the GitHub App secrets (default: conahcnuj)'
         required: false
@@ -122,10 +122,8 @@ jobs:
       # the run, so a change under test uses its own driver code. For a
       # cross-repository call it lands in `driver/` so the target repository can
       # be cloned normally into the root (see below) instead of into a
-      # `target/` subdir. That checkout follows `driver_ref` (default: main),
-      # NOT job.workflow_sha: pinning the reusable workflow YAML must not also
-      # freeze bin/, lib/, gh-app/ and install.ps1, otherwise driver fixes never
-      # reach the caller and the same failure is reported again (#1081).
+      # `target/` subdir. That checkout follows `driver_ref` (default: github.sha)
+      # and should be an immutable commit SHA to avoid TOCTOU on privileged runs.
       - name: Check out the driver source (same repository)
         if: ${{ (inputs.repository || github.repository) == job.workflow_repository }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -138,7 +136,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
-          ref: ${{ inputs.driver_ref || 'main' }}
+          ref: ${{ inputs.driver_ref }}
           path: driver
 
       # opencode is not preinstalled on runners; shared with ci.yml through the
