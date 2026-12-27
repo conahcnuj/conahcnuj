@@ -122,8 +122,9 @@ jobs:
       # the run, so a change under test uses its own driver code. For a
       # cross-repository call it lands in `driver/` so the target repository can
       # be cloned normally into the root (see below) instead of into a
-      # `target/` subdir. That checkout follows `driver_ref` (default: github.sha)
-      # and should be an immutable commit SHA to avoid TOCTOU on privileged runs.
+      # `target/` subdir. That checkout follows `driver_ref` (default:
+      # github.sha), an immutable commit SHA, to avoid TOCTOU on privileged runs.
+      # Callers can pass a specific driver-repository SHA to override it.
       - name: Check out the driver source (same repository)
         if: ${{ (inputs.repository || github.repository) == job.workflow_repository }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
