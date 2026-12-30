@@ -12,6 +12,7 @@
 | `owner-approved-auto-merge.yml` | Owner-approved auto-merge | `workflow_call` | マージ処理本体（他リポジトリからも利用可） |
 | `setup.yml` | conahcnuj setup | `workflow_call` / 手動 | リポジトリが conahcnuj を実行できる状態か検証する |
 | `pages.yml` | Docs to GitHub Pages | push to main / 手動 | `docs/` を GitHub Pages へ配信 |
+| `publish-image.yml` | Publish container image | push to main（イメージ関連の変更）/ 手動 | ドライバ用コンテナイメージを GHCR へ build / push |
 
 ## CI（`ci.yml`）
 

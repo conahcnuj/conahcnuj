@@ -94,7 +94,8 @@ bash <このリポジトリ>/docker-run.sh <issue-or-PR番号>
 ```
 
 対象リポジトリは `/work` にバインドマウントされ、秘密鍵と `app.env` は
-イメージに焼き込まず実行時に読み取り専用でマウントします。詳細は
+イメージに焼き込まず実行時に読み取り専用でマウントします。イメージは
+GHCR（`ghcr.io/<owner>/<repo>`）からも取得できます。詳細は
 [docs/installation.md](docs/installation.md)。
 
 ## トラブルシューティング
