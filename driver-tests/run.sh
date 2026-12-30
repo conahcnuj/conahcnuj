@@ -53,8 +53,8 @@ echo "Running: issue-driver-worktree-trust.sh"
 bash "${HERE}/issue-driver-worktree-trust.sh"
 echo "PASS: issue-driver-worktree-trust.sh"
 
-# Regression test for issue #1081: pinning the reusable workflow YAML must not
-# also freeze the driver source in cross-repository runs.
+# Regression test for code scanning alert #43: cross-repository runs check out
+# the driver source from the workflow's own immutable SHA, not a caller input.
 echo "Running: issue-driver-driver-ref.sh"
 bash "${HERE}/issue-driver-driver-ref.sh"
 echo "PASS: issue-driver-driver-ref.sh"
