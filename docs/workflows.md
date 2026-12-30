@@ -223,14 +223,13 @@ curl -fsSL https://raw.githubusercontent.com/conahcnuj/conahcnuj/main/.github/wo
 - `auto-merge.yml`: `owner-approved-auto-merge.yml` を呼び出し、owner の approve を
   受けてマージする
 
-`uses:` を full-length SHA にピン留めすると呼び出される `issue-driver.yml` の
-内容はその SHA に固定されますが、**ドライバのソース（`bin/` / `lib/` /
-`gh-app/` / `install.ps1`）は `driver_ref` で指定します**。cross-repo 実行では
-`driver_ref`（既定 `${{ github.sha }}`）のドライバを checkout して配備します
-（#1081 / code scanning alert #41）。特権 run での TOCTOU を避けるため、
-既定値は `main` のような可変ブランチではなく immutable な commit SHA です。
-ドライバ側を固定・更新したい場合は driver リポジトリの commit SHA を
-`with: driver_ref: <SHA>` で指定してください。
+`uses:` を full-length SHA にピン留めすると、呼び出される `issue-driver.yml`
+だけでなく**ドライバのソース（`bin/` / `lib/` / `gh-app/` / `install.ps1`）も
+その SHA に固定**されます。cross-repo 実行では `job.workflow_repository` の
+`job.workflow_sha`（この workflow ファイル自身の immutable な commit SHA）から
+ドライバを checkout して配備します（code scanning alert #43）。特権 run で
+呼び出し側が指定した ref のコードを実行しないためです。ドライバの修正を
+受け取るには `@main` を使うか、pin を更新してください。
 
 `secrets: inherit` は caller と同じ organization / enterprise 内の reusable
 workflow でしか使えないため、テンプレートでは secret を**個別に**渡します

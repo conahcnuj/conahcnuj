@@ -31,11 +31,12 @@ jobs:
         github.event.review.user.type != 'Bot' &&
         github.event.review.state != 'approved'
       )
-    # `@main` keeps the workflow current. The reusable workflow checks out the
-    # driver (`bin/` / `lib/` / `gh-app/` / `install.ps1`) from its `driver_ref`
-    # input (default `${{ github.sha }}`), an immutable commit SHA that avoids
-    # TOCTOU on privileged runs (code scanning alert #41). Pass `driver_ref`
-    # with a driver-repository commit SHA to pin or update the driver code.
+    # `@main` keeps the workflow and the driver source (`bin/` / `lib/` /
+    # `gh-app/` / `install.ps1`) current. The reusable workflow checks out the
+    # driver from its own immutable commit SHA (`job.workflow_sha`), never from
+    # a caller-supplied ref, to avoid TOCTOU on privileged runs (code scanning
+    # alert #43). If you pin this `uses:` to a full-length SHA, remember to
+    # bump the pin to receive driver fixes.
     uses: conahcnuj/conahcnuj/.github/workflows/issue-driver.yml@main
     with:
       number: ${{ github.event.pull_request.number || github.event.issue.number || (github.event.inputs.number && fromJSON(github.event.inputs.number)) }}
