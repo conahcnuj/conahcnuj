@@ -162,7 +162,7 @@ jobs:
       # run and under `driver/` for a cross-repository run.
       - name: Install opencode
         if: ${{ (inputs.repository || github.repository) == job.workflow_repository }}
-        uses: ./.github/actions/install-opencode
+        uses: conahcnuj/conahcnuj/.github/actions/install-opencode@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       # In a cross-repository run the driver checkout lives under `driver/`,
       # which a later target checkout can wipe, making a local
