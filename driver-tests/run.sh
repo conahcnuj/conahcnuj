@@ -85,4 +85,10 @@ echo "Running: conahcnuj-pr-state-failure.sh"
 bash "${HERE}/conahcnuj-pr-state-failure.sh"
 echo "PASS: conahcnuj-pr-state-failure.sh"
 
+# Regression test for issue #1101: embedded quotes (\" in JSON) must neither
+# end an issue/PR title or body early nor corrupt escape decoding.
+echo "Running: gh-api-quotes.sh"
+bash "${HERE}/gh-api-quotes.sh"
+echo "PASS: gh-api-quotes.sh"
+
 echo "All tests passed"

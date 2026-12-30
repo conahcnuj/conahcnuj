@@ -98,4 +98,22 @@ out="$(ensure_pr "conahcnuj" "conahcnuj" "15" "feature/fix-10" "main" "Fix somet
 [[ "$(grep -c '^UPDATE|' "${REPORT}")" == "0" ]] || { echo "FAIL: no-issue resume must not PATCH the PR body"; exit 1; }
 echo "ensure_pr keeps no-issue PR body verbatim (no bogus 'Closes #'): passed"
 
+# Regression test for #1101: an issue body containing quotes (escaped \" in the
+# GitHub JSON response) must reach the PR body complete, not truncated at the
+# first quote (e.g. `<img width=\`). start_issue decodes title/body via
+# gh_api_unb64 only (gh_api_fetch_issue returns decoded strings), so this runs
+# the real fetch_issue -> ensure_pr path with gh_api_create_pr capturing body.
+reset_body_marker
+# shellcheck disable=SC2016
+fetched="$(printf '%s\n' '{"number":1101,"title":"`\"`の扱いを修正","body":"#141 ですが以下修正してください。\n\n<img width=\"640\" alt=\"top\">\n後続テキスト"}' | GH_API_TEST_MODE=1 gh_api_fetch_issue "conahcnuj" "conahcnuj" 1101)"
+issue_title="$(printf '%s' "${fetched}" | cut -d'|' -f1 | gh_api_unb64)"
+issue_body="$(printf '%s' "${fetched}" | cut -d'|' -f2 | gh_api_unb64)"
+out="$(ensure_pr "conahcnuj" "conahcnuj" "15" "conahcnuj/1101-x" "main" "${issue_title}" "${issue_body}" "1101")"
+[[ "${out}" == "15" ]] || { echo "FAIL: quoted issue ensure_pr output was '${out}'"; exit 1; }
+# The stub writes raw multi-line bodies after UPDATE|<n>|, so read to EOF.
+updated="$(awk '/^UPDATE\|/{sub(/^UPDATE\|[^|]*\|/, ""); flag=1} flag{print}' "${REPORT}")"
+expected_pr_body=$(printf 'Closes #1101\n\n#141 ですが以下修正してください。\n\n<img width="640" alt="top">\n後続テキスト')
+[[ "${updated}" == "${expected_pr_body}" ]] || { echo "FAIL: quoted issue body was truncated/mangled: '${updated}'"; exit 1; }
+echo "ensure_pr keeps quotes in issue body verbatim (#1101): passed"
+
 echo "All ensure_pr body tests passed"

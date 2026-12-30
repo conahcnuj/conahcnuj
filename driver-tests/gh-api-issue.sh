@@ -116,6 +116,22 @@ test_fetch_issue_is_pr() {
   [[ "${is_pr}" == "true" ]]
 }
 
+# Issue #1101: a quote inside title/body arrives as \" in JSON and must not cut
+# the value short (title became "`\" and an <img width="640"> body stopped at
+# `<img width=\`). Strings come back decoded; escaped \\n stays literal \n.
+test_fetch_issue_embedded_quotes() {
+  local out title body
+  # shellcheck disable=SC2016 # literal JSON / backtick fixtures, not expansions
+  out="$(printf '%s\n' '{"number":1101,"title":"`\"`の扱いを修正","body":"<img width=\"640\" alt=\"a\">\n後続テキスト"}' | gh_api_fetch_issue "conahcnuj" "conahcnuj" 1101)"
+  title="$(printf '%s' "${out}" | cut -d'|' -f1 | gh_api_unb64)"
+  body="$(printf '%s' "${out}" | cut -d'|' -f2 | gh_api_unb64)"
+  # shellcheck disable=SC2016
+  [[ "${title}" == '`"`の扱いを修正' ]] || { echo "FAIL: quoted title was '${title}'" >&2; exit 1; }
+  [[ "${body}" == "$(printf '<img width="640" alt="a">\n後続テキスト')" ]] || { echo "FAIL: quoted body was '${body}'" >&2; exit 1; }
+  [[ "$(gh_api_json_str '{"b":"a\\nb"}' b)" == 'a\nb' ]] || { echo 'FAIL: literal backslash-n became a newline' >&2; exit 1; }
+  [[ -z "$(gh_api_json_str '{"b":""}' b)" ]] || { echo "FAIL: empty string was not empty" >&2; exit 1; }
+}
+
 test_get_repo() {
   local out branch oid
   out="$(printf '%s\n' "${MOCK_REPO}" | gh_api_get_repo "conahcnuj" "conahcnuj")"
@@ -730,6 +746,7 @@ EOF
 
 test_fetch_issue
 test_fetch_issue_is_pr
+test_fetch_issue_embedded_quotes
 test_get_repo
 test_fetch_pr_state
 test_fetch_pr_conditions

@@ -2402,7 +2402,7 @@ start_issue() {
   title_b64="$(printf '%s' "${issue}" | cut -d'|' -f1)"
   body_b64="$(printf '%s' "${issue}" | cut -d'|' -f2)"
   title="$(gh_api_unb64 "${title_b64}")"
-  body="$(gh_api_unescape "$(gh_api_unb64 "${body_b64}")")"
+  body="$(gh_api_unb64 "${body_b64}")"
   echo "Issue #${num}: ${title}" >&2
 
   local repo_info default_branch default_oid
@@ -2449,7 +2449,7 @@ start_issue() {
   # earlier run), so a second initial commit is never stacked on top of one.
   if [[ "$(branch_commit_count "${default_oid}" "${default_branch}")" == "0" ]]; then
     echo "Creating an initial commit with TODO.jsonl so a draft PR can be opened early." >&2
-    printf '{"task":"Implement issue #%s: %s"}\n' "${num}" "${title}" > TODO.jsonl
+    printf '{"task":"Implement issue #%s: %s"}\n' "${num}" "$(gh_api_escape "${title}")" > TODO.jsonl
     INITIAL_TODO_CONTENT="$(cat TODO.jsonl)"
     git add -A -- TODO.jsonl >/dev/null 2>&1 || true
     if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
@@ -2529,7 +2529,7 @@ resume_pr() {
   base="$(printf '%s' "${ps}" | cut -d'|' -f10)"
   closes="$(printf '%s' "${ps}" | cut -d'|' -f12)"
   title="$(gh_api_unb64 "${title_b64}")"
-  body="$(gh_api_unescape "$(gh_api_unb64 "${body_b64}")")"
+  body="$(gh_api_unb64 "${body_b64}")"
   echo "PR #${pr}: state=${state} head=${head} base=${base}" >&2
 
   # When the PR body is still just the auto-generated "Closes #<n>" stub, derive
@@ -2537,7 +2537,7 @@ resume_pr() {
   if [[ -n "${closes}" ]] && [[ "${body}" == "Closes #${closes}" || "${body}" == "Closes #${closes}"$'\n' ]]; then
     local iss iss_body
     iss="$(gh_api_fetch_issue "${owner}" "${repo}" "${closes}" || true)"
-    iss_body="$(gh_api_unescape "$(printf '%s' "${iss}" | cut -d'|' -f2 | gh_api_unb64)")"
+    iss_body="$(printf '%s' "${iss}" | cut -d'|' -f2 | gh_api_unb64)"
     if [[ -n "${iss_body}" ]]; then
       iss_body="$(strip_closing_references "${iss_body}")"
       echo "PR body is just the closing stub; reusing issue #${closes} as the PR body." >&2

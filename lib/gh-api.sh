@@ -63,17 +63,109 @@ gh_api_unb64() {
   fi
 }
 
-# Unescape literal escape sequences (\\n, \\t, \\r, \\") in a string.
-# GitHub API returns issue/PR bodies with literal \n in JSON strings.
+# POSIX-awk helpers shared by gh_api_unescape and gh_api_json_str. Run under
+# LC_ALL=C so every substr()/length() index is a byte index: JSON delimiters
+# and backslashes are ASCII bytes that never occur inside a UTF-8 multibyte
+# sequence, and non-ASCII text passes through byte-for-byte unchanged.
+GH_API_JSON_AWK_LIB='
+function gh_hex2dec(h,    i, c, d, n) {
+  n = 0
+  for (i = 1; i <= length(h); i++) {
+    c = substr(h, i, 1)
+    if (c >= "0" && c <= "9") d = index("0123456789", c) - 1
+    else if (c >= "a" && c <= "f") d = index("abcdef", c) - 1 + 10
+    else if (c >= "A" && c <= "F") d = index("ABCDEF", c) - 1 + 10
+    else return -1
+    n = n * 16 + d
+  }
+  return n
+}
+
+function gh_utf8(cp) {
+  if (cp <= 0) return ""
+  if (cp < 128) return sprintf("%c", cp)
+  if (cp < 2048) return sprintf("%c%c", 192 + int(cp / 64), 128 + (cp % 64))
+  if (cp < 65536) return sprintf("%c%c%c", 224 + int(cp / 4096), 128 + (int(cp / 64) % 64), 128 + (cp % 64))
+  return sprintf("%c%c%c%c", 240 + int(cp / 262144), 128 + (int(cp / 4096) % 64), 128 + (int(cp / 64) % 64), 128 + (cp % 64))
+}
+
+# Decode JSON escape sequences in one left-to-right pass. Doing one pass (not
+# sequential substitutions) is what makes \\n decode to a literal backslash
+# plus n instead of a backslash plus a newline, and keeps trailing \\ intact.
+function gh_unescape_json(raw,    out, i, n, c, e, cp, lo) {
+  out = ""
+  i = 1
+  n = length(raw)
+  while (i <= n) {
+    c = substr(raw, i, 1)
+    if (c != "\\") {
+      out = out c
+      i++
+      continue
+    }
+    if (i + 1 > n) {
+      out = out "\\"
+      i++
+      continue
+    }
+    e = substr(raw, i + 1, 1)
+    if (e == "\"" || e == "\\" || e == "/") {
+      out = out e
+      i += 2
+    } else if (e == "n") {
+      out = out "\n"
+      i += 2
+    } else if (e == "t") {
+      out = out "\t"
+      i += 2
+    } else if (e == "r") {
+      out = out sprintf("%c", 13)
+      i += 2
+    } else if (e == "b") {
+      out = out sprintf("%c", 8)
+      i += 2
+    } else if (e == "f") {
+      out = out sprintf("%c", 12)
+      i += 2
+    } else if (e == "u" && i + 5 <= n) {
+      cp = gh_hex2dec(substr(raw, i + 2, 4))
+      if (cp < 0) {
+        out = out "\\u"
+        i += 2
+        continue
+      }
+      if (cp >= 55296 && cp <= 56319 && i + 11 <= n && substr(raw, i + 6, 2) == "\\u") {
+        lo = gh_hex2dec(substr(raw, i + 8, 4))
+        if (lo >= 56320 && lo <= 57343) {
+          cp = 65536 + (cp - 55296) * 1024 + (lo - 56320)
+          out = out gh_utf8(cp)
+          i += 12
+          continue
+        }
+      }
+      out = out gh_utf8(cp)
+      i += 6
+    } else {
+      out = out "\\" e
+      i += 2
+    }
+  }
+  return out
+}
+'
+
+# Decode JSON string escape sequences (\" \\ \/ \n \r \t \b \f \uXXXX) in a
+# string of JSON-escaped text. gh_api_json_str already decodes string values;
+# this helper is for callers that hold a raw JSON string fragment.
 gh_api_unescape() {
-  local s="${1}"
-  # Replace literal \n with actual newline, \t with tab, \\ with \, \" with "
-  s="${s//\\n/$'\n'}"
-  s="${s//\\t/$'\t'}"
-  s="${s//\\r/$'\r'}"
-  s="${s//\\\\/\\}"
-  s="${s//\\\"/\"}"
-  printf '%s' "${s}" 2>/dev/null || true
+  local s="${1:-}"
+  printf '%s' "${s}" | LC_ALL=C awk "${GH_API_JSON_AWK_LIB}"'
+  {
+    s = s (NR > 1 ? "\n" : "") $0
+  }
+  END {
+    printf("%s", gh_unescape_json(s))
+  }' 2>/dev/null || true
 }
 
 # JSON-escape a string for embedding inside a GraphQL query string or a JSON
@@ -249,9 +341,9 @@ gh_api_graphql() {
       # invalid value"), so a number passed on the command line has to arrive
       # as a JSON number.
       if [[ "${value}" =~ ^-?[0-9]+$ || "${value}" == "true" || "${value}" == "false" || "${value}" == "null" ]]; then
-        parts+=("$(printf '"%s":%s' "${var_keys[i]}" "${value}")") 2>/dev/null || true
+        parts+=("$(printf '"%s":%s' "$(gh_api_escape "${var_keys[i]}")" "${value}")") 2>/dev/null || true
       else
-        parts+=("$(printf '"%s":"%s"' "${var_keys[i]}" "${value}")") 2>/dev/null || true
+        parts+=("$(printf '"%s":"%s"' "$(gh_api_escape "${var_keys[i]}")" "$(gh_api_escape "${value}")")") 2>/dev/null || true
       fi
     done
     local IFS=,
@@ -310,22 +402,65 @@ gh_api_graphql() {
 # --- JSON field extraction (single-line, compact JSON best) ----------------
 
 # String field value. Also handles unquoted values (bool, null, number, enum).
+# Quoted strings are decoded with JSON rules (\" -> ", \\ -> \, \n -> newline,
+# \uXXXX -> UTF-8, ...): an escaped quote inside a value never ends the match,
+# and an empty "" returns empty rather than two literal quote characters. Only
+# real object keys are matched (a "key": snippet inside another string value is
+# skipped with that string), the first match wins, and whitespace (including
+# line breaks in pretty-printed REST responses) around the colon is allowed.
 gh_api_json_str() {
-  local json="${1}" key="${2}"
-  local val
-  # Try quoted string first
-  val="$(sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" <<<"${json}")"
-  val="${val%%$'\n'*}"
-  if [[ -n "${val}" ]]; then
-    printf '%s\n' "${val}" 2>/dev/null || true
-    return 0
-  fi
-  # Try unquoted value (bool, null, number, bare enum)
-  val="$(sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\([^,}]*\).*/\1/p" <<<"${json}")"
-  val="${val%%$'\n'*}"
-  # Trim whitespace
-  val="$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<<"${val}")"
-  printf '%s\n' "${val}" 2>/dev/null || true
+  local json="${1:-}" key="${2:-}"
+  GH_API_JSON_KEY="${key}" LC_ALL=C awk "${GH_API_JSON_AWK_LIB}"'
+function gh_str_end(s, start,    i, n, c) {
+  n = length(s)
+  i = start + 1
+  while (i <= n) {
+    c = substr(s, i, 1)
+    if (c == "\\") { i += 2; continue }
+    if (c == "\"") return i
+    i++
+  }
+  return 0
+}
+function gh_is_ws(ch) { return index(" \t\r\n", ch) > 0 }
+{
+  s = s (NR > 1 ? "\n" : "") $0
+}
+END {
+  key = ENVIRON["GH_API_JSON_KEY"]
+  n = length(s)
+  i = 1
+  while (i <= n) {
+    if (substr(s, i, 1) != "\"") { i++; continue }
+    j = gh_str_end(s, i)
+    if (j == 0) exit 0
+    if (substr(s, i + 1, j - i - 1) == key) {
+      k = j + 1
+      while (k <= n && gh_is_ws(substr(s, k, 1))) k++
+      if (k <= n && substr(s, k, 1) == ":") {
+        k++
+        while (k <= n && gh_is_ws(substr(s, k, 1))) k++
+        if (k > n) exit 0
+        if (substr(s, k, 1) == "\"") {
+          j2 = gh_str_end(s, k)
+          if (j2 == 0) exit 0
+          printf("%s\n", gh_unescape_json(substr(s, k + 1, j2 - k - 1)))
+          exit 0
+        }
+        out = ""
+        while (k <= n) {
+          c = substr(s, k, 1)
+          if (c == "," || c == "}" || c == "]" || gh_is_ws(c)) break
+          out = out c
+          k++
+        }
+        printf("%s\n", out)
+        exit 0
+      }
+    }
+    i = j + 1
+  }
+}' <<<"${json}" 2>/dev/null || true
 }
 
 # Numeric field value.
@@ -340,6 +475,8 @@ gh_api_json_num() {
 
 # Fetch an issue (PRs are issues too).
 # Output: title_b64|body_b64|labels_b64|is_pr|state_reason
+# title_b64 / body_b64 encode the JSON-decoded strings (real newlines, quotes
+# and backslashes; no gh_api_unescape call needed at the receiving end).
 # state_reason is the REST issue field ("reopened", "completed", "not_planned",
 # or empty / "null" when GitHub has none), used to recognise an issue that was
 # reopened after its resolution had already merged.
@@ -415,9 +552,11 @@ gh_api_get_repo() {
 
 # PR state summary for resume.
 # Output: number|state|title_b64|body_b64|isDraft|mergeable|mergeStateStatus|reviewDecision|head|base|headRefOid|linkedIssue
+# (title_b64 / body_b64 hold JSON-decoded text, just like gh_api_fetch_issue.)
 gh_api_fetch_pr_state() {
   local owner="${1}" repo="${2}" number="${3}" json
-  local query="query { repository(owner: \"${owner}\", name: \"${repo}\") { pullRequest(number: ${number}) { number, state, title, body, isDraft, mergeable, mergeStateStatus, reviewDecision, headRefName, baseRefName, headRefOid, closingIssuesReferences(first: 5) { nodes { number } } } } }"
+  local query
+  query="query { repository(owner: \"$(gh_api_escape "${owner}")\", name: \"$(gh_api_escape "${repo}")\") { pullRequest(number: ${number}) { number, state, title, body, isDraft, mergeable, mergeStateStatus, reviewDecision, headRefName, baseRefName, headRefOid, closingIssuesReferences(first: 5) { nodes { number } } } } }"
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
     json="$(gh_api_read_line)"
   else
@@ -586,7 +725,8 @@ gh_api_rollup_state() {
 # retries instead of mistaking a failed call for an empty (passing) PR.
 gh_api_fetch_pr_conditions() {
   local owner="${1}" repo="${2}" number="${3}" json
-  local query="query { repository(owner: \"${owner}\", name: \"${repo}\") { pullRequest(number: ${number}) { mergeable, mergeStateStatus, state, commits(last: 1) { nodes { commit { statusCheckRollup { state, contexts(first: 100) { nodes { __typename, ... on CheckRun { name, status, conclusion, checkSuite { workflowRun { workflow { name } } } }, ... on StatusContext { context, state } }, pageInfo { hasNextPage } } } } } } } } }"
+  local query
+  query="query { repository(owner: \"$(gh_api_escape "${owner}")\", name: \"$(gh_api_escape "${repo}")\") { pullRequest(number: ${number}) { mergeable, mergeStateStatus, state, commits(last: 1) { nodes { commit { statusCheckRollup { state, contexts(first: 100) { nodes { __typename, ... on CheckRun { name, status, conclusion, checkSuite { workflowRun { workflow { name } } } }, ... on StatusContext { context, state } }, pageInfo { hasNextPage } } } } } } } } }"
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
     json="$(gh_api_read_line)"
     # An exhausted/empty mock line stands for a failed read the same way an
@@ -625,7 +765,8 @@ gh_api_fetch_pr_conditions() {
 # gh_api_review_summary to turn it into readable feedback text).
 gh_api_fetch_reviews() {
   local owner="${1}" repo="${2}" number="${3}" json
-  local query="query { repository(owner: \"${owner}\", name: \"${repo}\") { pullRequest(number: ${number}) { reviewDecision, reviews(last: 25) { nodes { state, body, author { login } } }, comments(last: 25) { nodes { body, author { login } } }, reviewThreads(first: 50) { nodes { isResolved, comments(first: 10) { nodes { databaseId, body, author { login } } } } } } } }"
+  local query
+  query="query { repository(owner: \"$(gh_api_escape "${owner}")\", name: \"$(gh_api_escape "${repo}")\") { pullRequest(number: ${number}) { reviewDecision, reviews(last: 25) { nodes { state, body, author { login } } }, comments(last: 25) { nodes { body, author { login } } }, reviewThreads(first: 50) { nodes { isResolved, comments(first: 10) { nodes { databaseId, body, author { login } } } } } } } }"
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
     json="$(gh_api_read_line)"
   else
@@ -889,7 +1030,7 @@ gh_api_installation_repo_access() {
 gh_api_create_branch() {
   local owner="${1}" repo="${2}" branch="${3}" base_oid="${4}"
   local body
-  body="{\"ref\":\"refs/heads/${branch}\",\"sha\":\"${base_oid}\"}"
+  body="{\"ref\":\"refs/heads/$(gh_api_escape "${branch}")\",\"sha\":\"$(gh_api_escape "${base_oid}")\"}"
   gh_api_call POST "https://api.github.com/repos/${owner}/${repo}/git/refs" "${body}"
 }
 
@@ -923,7 +1064,7 @@ gh_api_create_pr() {
   fi
 
   local query
-  query="mutation { createPullRequest(input: { repositoryId: \"${repo_id}\", headRefName: \"$(gh_api_escape "${head}")\", baseRefName: \"$(gh_api_escape "${base}")\", title: \"$(gh_api_escape "${title}")\", body: \"$(gh_api_escape "${body}")\"${draft_field} }) { pullRequest { number } } }"
+  query="mutation { createPullRequest(input: { repositoryId: \"$(gh_api_escape "${repo_id}")\", headRefName: \"$(gh_api_escape "${head}")\", baseRefName: \"$(gh_api_escape "${base}")\", title: \"$(gh_api_escape "${title}")\", body: \"$(gh_api_escape "${body}")\"${draft_field} }) { pullRequest { number } } }"
 
   local json
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
@@ -941,7 +1082,8 @@ gh_api_create_pr() {
 # (resolved with one extra query). Args: owner repo pr
 gh_api_ready_pr() {
   local owner="${1}" repo="${2}" number="${3}" id_json pr_id query
-  local id_query="query { repository(owner: \"${owner}\", name: \"${repo}\") { pullRequest(number: ${number}) { id } } }"
+  local id_query
+  id_query="query { repository(owner: \"$(gh_api_escape "${owner}")\", name: \"$(gh_api_escape "${repo}")\") { pullRequest(number: ${number}) { id } } }"
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
     id_json="$(gh_api_read_line)"
   else
@@ -952,7 +1094,7 @@ gh_api_ready_pr() {
     echo "ERROR: could not resolve the node id of PR #${number} to mark it ready for review." >&2
     return 1
   fi
-  query="mutation { markPullRequestReadyForReview(input: {pullRequestId: \"${pr_id}\"}) { pullRequest { isDraft } } }"
+  query="mutation { markPullRequestReadyForReview(input: {pullRequestId: \"$(gh_api_escape "${pr_id}")\"}) { pullRequest { isDraft } } }"
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
     gh_api_read_line >/dev/null
   else
@@ -965,7 +1107,8 @@ gh_api_ready_pr() {
 # node id (resolved with one extra query). Args: owner repo pr
 gh_api_convert_pr_to_draft() {
   local owner="${1}" repo="${2}" number="${3}" id_json pr_id query
-  local id_query="query { repository(owner: \"${owner}\", name: \"${repo}\") { pullRequest(number: ${number}) { id } } }"
+  local id_query
+  id_query="query { repository(owner: \"$(gh_api_escape "${owner}")\", name: \"$(gh_api_escape "${repo}")\") { pullRequest(number: ${number}) { id } } }"
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
     id_json="$(gh_api_read_line)"
   else
@@ -976,7 +1119,7 @@ gh_api_convert_pr_to_draft() {
     echo "ERROR: could not resolve the node id of PR #${number} to convert it to a draft." >&2
     return 1
   fi
-  query="mutation { convertPullRequestToDraft(input: {pullRequestId: \"${pr_id}\"}) { pullRequest { isDraft } } }"
+  query="mutation { convertPullRequestToDraft(input: {pullRequestId: \"$(gh_api_escape "${pr_id}")\"}) { pullRequest { isDraft } } }"
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
     gh_api_read_line >/dev/null
   else
@@ -1170,7 +1313,8 @@ gh_api_merge_pr() {
     pr_id="$(gh_api_json_str "${id_json}" "id")"
   fi
 
-  local query="mutation { mergePullRequest(input: { pullRequestId: \"${pr_id}\", mergeMethod: SQUASH }) { pullRequest { merged } } }"
+  local query
+  query="mutation { mergePullRequest(input: { pullRequestId: \"$(gh_api_escape "${pr_id}")\", mergeMethod: SQUASH }) { pullRequest { merged } } }"
   if [[ "${GH_API_TEST_MODE:-0}" == "1" ]]; then
     gh_api_read_line >/dev/null || true
   else
