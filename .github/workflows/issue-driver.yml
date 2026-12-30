@@ -196,7 +196,7 @@ jobs:
       # run and under `driver/` for a cross-repository run.
       - name: Install opencode
         if: ${{ (inputs.repository || github.repository) == job.workflow_repository }}
-        uses: conahcnuj/conahcnuj/.github/actions/install-opencode@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: conahcnuj/conahcnuj/.github/actions/install-opencode@39c549b16b51fa190463d58031f66d6e2f63319e
 
       # In a cross-repository run the driver checkout lives under `driver/`,
       # which a later target checkout can wipe, making a local
@@ -204,10 +204,10 @@ jobs:
       # ("Can't find 'action.yml' ... under the driver repo"). Reference the
       # composite action from the conahcnuj repository directly instead, so no
       # local checkout of it is needed:
-      # https://github.com/conahcnuj/conahcnuj/blob/main/.github/actions/install-opencode/action.yml
+      # https://github.com/conahcnuj/conahcnuj/blob/HEAD/.github/actions/install-opencode/action.yml
       - name: Install opencode (cross-repository)
         if: ${{ (inputs.repository || github.repository) != job.workflow_repository }}
-        uses: conahcnuj/conahcnuj/.github/actions/install-opencode@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: conahcnuj/conahcnuj/.github/actions/install-opencode@39c549b16b51fa190463d58031f66d6e2f63319e
 
       - name: Install the driver (cross-repository)
         if: ${{ (inputs.repository || github.repository) != job.workflow_repository }}
