@@ -158,7 +158,7 @@ jobs:
       # https://github.com/conahcnuj/conahcnuj/blob/main/.github/actions/install-opencode/action.yml
       - name: Install opencode (cross-repository)
         if: ${{ (inputs.repository || github.repository) != job.workflow_repository }}
-        uses: conahcnuj/conahcnuj/.github/actions/install-opencode@main
+        uses: conahcnuj/conahcnuj/.github/actions/install-opencode@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Install the driver (cross-repository)
         if: ${{ (inputs.repository || github.repository) != job.workflow_repository }}
