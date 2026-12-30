@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# Issue auto-drive "the driver source is not pinned by the workflow SHA" test (offline).
+# Issue auto-drive driver source ref test (offline).
 #
-# A reusable workflow is commonly called with a full-length SHA. Before #1081
-# that SHA also froze the driver source (`bin/`, `lib/`, `gh-app/`,
-# `install.ps1`) checked out in `driver/`, so a caller pinned to an older YAML
-# never received driver fixes. The open-code free-tier usage-limit fix that
-# closed #1075 never reached nahcnuj/makamujo and the same failure was filed
-# as #1081. Cross-repository runs must therefore checkout the driver from the
-# `driver_ref` input (default `main`), while same-repository runs keep using the
-# SHA that started the run so a change under test uses its own driver code.
+# A reusable workflow is commonly called with a full-length SHA. Cross-repository
+# runs checkout the driver (`bin/`, `lib/`, `gh-app/`, `install.ps1`) from the
+# `driver_ref` input. The default must be immutable (github.sha) to avoid
+# untrusted-checkout TOCTOU on privileged runs (code scanning alert #41).
+# Same-repository runs keep using the SHA that started the run so a change under
+# test uses its own driver code.
 #
 # No secrets, no network.
 set -euo pipefail
@@ -23,7 +21,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 [[ -f "${WORKFLOW}" ]] || fail "${WORKFLOW} does not exist"
 [[ -f "${TEMPLATE}" ]] || fail "${TEMPLATE} does not exist"
 
-# workflow_call must expose the ref with a current default.
+# workflow_call must expose the ref with an immutable default.
 CALL_INPUTS="$(awk '
   /^  workflow_call:/ {in_call=1; next}
   in_call && /^    secrets:/ {exit}
@@ -31,7 +29,7 @@ CALL_INPUTS="$(awk '
 ' "${WORKFLOW}")"
 [[ -n "${CALL_INPUTS}" ]] || fail "could not find the workflow_call inputs in ${WORKFLOW}"
 grep -qE '^      driver_ref:$' <<<"${CALL_INPUTS}" || fail "workflow_call has no driver_ref input"
-grep -qE "^        default: main$" <<<"${CALL_INPUTS}" || fail "driver_ref does not default to main"
+grep -qF "default: \${{ github.sha }}" <<<"${CALL_INPUTS}" || fail "driver_ref does not default to github.sha"
 
 # Extract the two driver-source checkout steps and check their refs.
 checkout_step() {
@@ -51,9 +49,12 @@ CROSS="$(checkout_step 'Check out the driver source (cross-repository)')"
 [[ -n "${CROSS}" ]] || fail "could not find the cross-repository driver checkout"
 
 grep -qF "ref: \${{ job.workflow_sha }}" <<<"${SAME}" || fail "same-repository checkout no longer uses the run's SHA"
-grep -qF "ref: \${{ inputs.driver_ref || 'main' }}" <<<"${CROSS}" || fail "cross-repository checkout does not use driver_ref"
+grep -qF "ref: \${{ inputs.driver_ref }}" <<<"${CROSS}" || fail "cross-repository checkout does not use driver_ref"
 if grep -qF "ref: \${{ job.workflow_sha }}" <<<"${CROSS}"; then
   fail "cross-repository driver source is still frozen by the workflow SHA"
+fi
+if grep -qF "inputs.driver_ref || 'main'" <<<"${CROSS}"; then
+  fail "cross-repository checkout still falls back to mutable main"
 fi
 grep -qF 'path: driver' <<<"${CROSS}" || fail "cross-repository driver checkout no longer lands in driver/"
 
