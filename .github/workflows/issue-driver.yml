@@ -132,6 +132,21 @@ jobs:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
 
+      - name: Validate cross-repository driver_ref is an immutable commit SHA
+        if: ${{ (inputs.repository || github.repository) != job.workflow_repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          DRIVER_REF='${{ inputs.driver_ref }}'
+          if [[ -z "${DRIVER_REF}" ]]; then
+            echo "::error::inputs.driver_ref must be set to a full 40-character commit SHA for cross-repository runs." >&2
+            exit 1
+          fi
+          if [[ ! "${DRIVER_REF}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::inputs.driver_ref must be an immutable full commit SHA (40 hex chars), not a branch or tag." >&2
+            exit 1
+          fi
+
       - name: Check out the driver source (cross-repository)
         if: ${{ (inputs.repository || github.repository) != job.workflow_repository }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
