@@ -186,7 +186,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
-          ref: ${{ inputs.driver_ref }}
+          ref: ${{ github.workflow_sha || github.sha }}
           path: driver
 
       # opencode is not preinstalled on runners; shared with ci.yml through the
