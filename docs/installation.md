@@ -82,17 +82,6 @@ bash <このリポジトリ>/docker-run.sh <issue-or-PR番号>
 - 既定は foreground。`CONAHCNUJ_DAEMON=1` で detached（`docker logs -f <名前>` で追える）
 - 上書き変数は [environment.md](environment.md) を参照
 
-コンテナイメージは `main` への変更から GitHub Container Registry（GHCR）へも配布される
-（`ghcr.io/<owner>/<repo>`。タグは `latest` と `sha-<commit>`）。
-ローカルビルドではなく配布イメージを使う場合は、`CONAHCNUJ_IMAGE` にイメージを指定する:
-
-```sh
-CONAHCNUJ_IMAGE=ghcr.io/conahcnuj/conahcnuj:latest \
-  bash <このリポジトリ>/docker-run.sh <issue-or-PR番号>
-```
-
-公開イメージは認証なしで pull できる（パッケージが private の場合は `docker login ghcr.io` が必要）。
-
 ## ドライバの実行
 
 ```sh

@@ -37,7 +37,7 @@ on:
         type: string
         default: ""
       container_image:
-        description: 'Container image to run the attempt job in. Defaults to this repository''s published GHCR image; set explicitly to use a different image.'
+        description: 'Container image to run the attempt job in (e.g. a DevContainer-derived image with preinstalled tooling). Empty (default) runs on the host.'
         required: false
         type: string
         default: ""
@@ -57,7 +57,7 @@ jobs:
     name: Attempt to resolve issue
     runs-on: ubuntu-latest
     container:
-      image: ${{ inputs.container_image || 'ghcr.io/conahcnuj/conahcnuj:latest' }}
+      image: ${{ inputs.container_image }}
       options: --user root
     environment: ${{ inputs.environment || 'conahcnuj' }}
     # Serialize runs per issue/PR here, on the job that actually runs, instead
