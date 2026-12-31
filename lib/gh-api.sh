@@ -1136,6 +1136,14 @@ gh_api_update_pr() {
   gh_api_call PATCH "https://api.github.com/repos/${owner}/${repo}/pulls/${number}" "${payload}" >/dev/null
 }
 
+# Close a pull request without merging it (used when the run ends because no
+# code change is needed, so an empty early draft PR must not stay open).
+# Args: owner repo pr
+gh_api_close_pr() {
+  local owner="${1}" repo="${2}" number="${3}"
+  gh_api_call PATCH "https://api.github.com/repos/${owner}/${repo}/pulls/${number}" '{"state":"closed"}' >/dev/null
+}
+
 # Request review on a PR. Args: owner repo pr [reviewer]
 # A named reviewer assigns the request to that account; omitting it asks for
 # review without naming anyone.
