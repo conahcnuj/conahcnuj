@@ -37,10 +37,10 @@ on:
         type: string
         default: ""
       container_image:
-        description: 'Container image to run the attempt job in (e.g. a DevContainer-derived image with preinstalled tooling). Empty (default) runs on the host.'
+        description: 'Container image to run the attempt job in. Defaults to this repository''s published GHCR image; set explicitly to use a different image.'
         required: false
         type: string
-        default: ""
+        default: ''
     secrets:
       APP_ID:
         required: true
@@ -51,13 +51,17 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   attempt:
     name: Attempt to resolve issue
     runs-on: ubuntu-latest
     container:
-      image: ${{ inputs.container_image }}
+      image: ${{ inputs.container_image || 'ghcr.io/conahcnuj/conahcnuj:latest' }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
       options: --user root
     environment: ${{ inputs.environment || 'conahcnuj' }}
     # Serialize runs per issue/PR here, on the job that actually runs, instead
