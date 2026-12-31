@@ -2,7 +2,7 @@
 # conahcnuj abnormal-exit bug-report test (offline).
 #
 # When the driver cannot resolve the issue it must not die silently: an
-# abnormal exit (here: every model produces no changes, so implementation fails)
+# abnormal exit (here: every model round errors out, so implementation fails)
 # triggers the EXIT trap, which files a bug report issue in the repository.
 # The mocked API tape ends with the created issue's response. Asserts that the
 # original exit code is preserved, the failure is logged, and the bug report
@@ -30,9 +30,9 @@ git -C "${WORK}" commit -qm init
 
 # Mocked response tape, in call order:
 #   fetch_issue, get_repo, find_pr_by_head_any (empty), create_issue (25).
-# The mocked opencode is a no-op for every model, so implement produces no
-# changes, start_issue exits 1, and the EXIT trap files the bug report (one
-# extra API call reading the created issue's number).
+# The mocked opencode errors for every model, so implement fails, start_issue
+# exits 1, and the EXIT trap files the bug report (one extra API call reading
+# the created issue's number).
 TAPE="${ROOT}/tape.txt"
 cat > "${TAPE}" <<'EOF'
 [{"login":"conahcnuj"}]
@@ -48,7 +48,7 @@ EOF
 export GH_API_TEST_MODE=1
 export OPENCODE_TEST_MODE=1
 export MOCK_OPENCODE_MODELS="opencode/first"
-export MOCK_OPENCODE_NOOP="opencode/first"
+export MOCK_OPENCODE_ERROR="opencode/first"
 export CONAHCNUJ_REPO="conahcnuj/conahcnuj"
 
 LOG="${ROOT}/run.log"
