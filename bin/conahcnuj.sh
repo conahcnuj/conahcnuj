@@ -1451,8 +1451,8 @@ implement() {
             echo "Model ${model} produced no complete work; retrying once with the same model." >&2
             continue
           fi
-          echo "Model ${model} produced no complete work." >&2
-          break 2
+          echo "Model ${model} produced no complete work; handing off to the next model." >&2
+          break
         else
           echo "Model ${model} produced no complete work; handing off to the next model." >&2
           break
@@ -2025,8 +2025,10 @@ drive() {
       fi
       echo "TODO.jsonl still has unfinished tasks; keeping PR #${pr} a draft and continuing the work." >&2
       local todo_change="false"
+      local impl_completed="false"
       if implement "${title}" "${body}" "The per-issue progress file TODO.jsonl is still in the working tree, so the issue is not finished and the pull request is still a draft. Continue the work, keep TODO.jsonl current, and empty it (remove every line, or delete the file) once the issue is fully resolved and the pull request is ready for review." "${base}"; then
         todo_change="true"
+        impl_completed="true"
       fi
       # Same rule as the other rounds: only a dirty tree WITH a .commit-msg is
       # committed; a failed round never crashes the driver.
@@ -2039,6 +2041,9 @@ drive() {
       fi
       if [[ "${todo_change}" != "true" ]]; then
         echo "No model produced a change to finish the issue; backing off before retrying." >&2
+        rate_limit_poll_sleep "${POLL_CONDITIONS_MIN}" "${POLL_CONDITIONS_MAX}"
+      elif [[ "${impl_completed}" == "true" ]] && ! workdir_changed "$(pwd)" && [[ "$(todo_task_count)" -gt 0 ]]; then
+        echo "The round completed without changing the work and TODO.jsonl still has unfinished tasks; backing off before retrying." >&2
         rate_limit_poll_sleep "${POLL_CONDITIONS_MIN}" "${POLL_CONDITIONS_MAX}"
       fi
       continue
