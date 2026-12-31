@@ -12,6 +12,7 @@
 | `owner-approved-auto-merge.yml` | Owner-approved auto-merge | `workflow_call` | マージ処理本体（他リポジトリからも利用可） |
 | `setup.yml` | conahcnuj setup | `workflow_call` / 手動 | リポジトリが conahcnuj を実行できる状態か検証する |
 | `pages.yml` | Docs to GitHub Pages | push to main / 手動 | `docs/` を GitHub Pages へ配信 |
+| `publish-image.yml` | Publish container image | push to main（イメージ関連の変更）/ 手動 | ドライバ用コンテナイメージを GHCR へ build / push |
 
 ## CI（`ci.yml`）
 
@@ -89,7 +90,7 @@ CI では行いません。
 | `number` | ○ | - | 駆動する issue / PR 番号 |
 | `repository` | - | 呼び出し側 | `owner/name` 形式の対象リポジトリ |
 | `environment` | - | `conahcnuj` | App の secrets を持つ environment 名 |
-| `container_image` | - | (empty) | attempt ジョブを実行するコンテナイメージ（DevContainer 派生イメージ等）。空の場合はホストで実行 |
+| `container_image` | - | `ghcr.io/conahcnuj/conahcnuj:latest` | attempt ジョブを実行するコンテナイメージ。空/未指定ならこのリポジトリで配布している GHCR イメージを使う（別イメージを使う場合は明示指定） |
 
 secret（`APP_ID` / `INSTALLATION_ID` / `PRIVATE_KEY`）は必須。同一
 organization / enterprise 内なら `secrets: inherit`、それ以外は名前付きで渡す。
