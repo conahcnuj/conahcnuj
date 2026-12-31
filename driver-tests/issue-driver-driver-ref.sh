@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Issue auto-drive driver source ref test (offline).
+# Issue auto-drive container and driver source ref test (offline).
 #
-# Privileged runs execute the checked-out driver (`bin/`, `lib/`, `gh-app/`,
-# `install.ps1`), so both same-repository and cross-repository runs must check
-# it out from the workflow file's own immutable commit SHA
-# (`job.workflow_repository` at `job.workflow_sha`), never from a caller-
-# supplied input or a mutable ref (code scanning alert #43).
+# The attempt job runs in the published container image, which already bundles
+# opencode, the driver (`bin/`), `lib/` and `gh-app/`. For a run on the driver's
+# own repository, the target checkout is both the target and the driver source,
+# pinned to this workflow file's own immutable commit SHA
+# (`job.workflow_repository` at `job.workflow_sha`), never to a caller-supplied
+# input or a mutable ref (code scanning alert #43), so a change under test uses
+# its own driver code. A cross-repository call checks out only the target and
+# runs the driver baked into the image: no `driver/` checkout, PowerShell
+# bootstrap, `install.ps1` deployment or opencode install step should remain.
 #
 # No secrets, no network.
 set -euo pipefail
@@ -34,34 +38,58 @@ if grep -qF 'inputs.driver_ref' "${WORKFLOW}"; then
   fail "workflow still reads inputs.driver_ref"
 fi
 
-# Extract the two driver-source checkout steps and check their refs.
-checkout_step() {
+# The container image supplies opencode and the driver.
+grep -qF "image: \${{ inputs.container_image || 'ghcr.io/conahcnuj/conahcnuj:latest' }}" "${WORKFLOW}" \
+  || fail "attempt job does not run in the bundled container image"
+
+# Steps made redundant by the container image must be gone.
+for gone in 'name: Check out the driver source' 'path: driver' \
+            'uses: conahcnuj/conahcnuj/.github/actions/install-opencode@' \
+            'name: Install the driver' 'driver/install.ps1' \
+            'apt-get install -y powershell' 'command -v pwsh'; do
+  if grep -qF "${gone}" "${WORKFLOW}"; then
+    fail "workflow still has a redundant ${gone} step"
+  fi
+done
+
+# Extract a named step body for assertions.
+step_body() {
   local name="${1}"
-  awk -v want="${name}" '
-    $0 == "      - name: " want {in_step=1; print; next}
+  awk -v want="      - name: ${name}" '
+    $0 == want {in_step=1; print; next}
     in_step && /^      - name: / {exit}
-    in_step && /^        #/ {next}
     in_step && /^ [^ ]/ {exit}
     in_step {print}
   ' "${WORKFLOW}"
 }
 
-SAME="$(checkout_step 'Check out the driver source (same repository)')"
-CROSS="$(checkout_step 'Check out the driver source (cross-repository)')"
-[[ -n "${SAME}" ]] || fail "could not find the same-repository driver checkout"
-[[ -n "${CROSS}" ]] || fail "could not find the cross-repository driver checkout"
+SAME="$(step_body 'Check out the target repository (same repository)')"
+CROSS="$(step_body 'Check out the target repository (cross-repository)')"
+STAGE="$(step_body 'Stage App private key and app.env')"
+RUN="$(step_body 'Run the conahcnuj driver')"
+[[ -n "${SAME}" ]] || fail "could not find the same-repository target checkout"
+[[ -n "${CROSS}" ]] || fail "could not find the cross-repository target checkout"
+[[ -n "${STAGE}" ]] || fail "could not find the app.env staging step"
+[[ -n "${RUN}" ]] || fail "could not find the driver run step"
 
-for step in "${SAME}" "${CROSS}"; do
-  grep -qF "repository: \${{ job.workflow_repository }}" <<<"${step}" || fail "driver checkout does not use the workflow's repository"
-  grep -qF "ref: \${{ job.workflow_sha }}" <<<"${step}" || fail "driver checkout does not use the workflow's immutable SHA"
-done
-grep -qF 'path: driver' <<<"${CROSS}" || fail "cross-repository driver checkout no longer lands in driver/"
+grep -qF "repository: \${{ job.workflow_repository }}" <<<"${SAME}" \
+  || fail "same-repository checkout does not use the workflow's repository"
+grep -qF "ref: \${{ job.workflow_sha }}" <<<"${SAME}" \
+  || fail "same-repository checkout does not use the workflow's immutable SHA"
+grep -qF "repository: \${{ inputs.repository || github.repository }}" <<<"${CROSS}" \
+  || fail "cross-repository checkout does not use the target repository"
+
+grep -qF 'ghapp="/opt/conahcnuj/gh-app"' <<<"${STAGE}" \
+  || fail "app.env is not staged next to the container's driver"
+grep -qF 'driver="/opt/conahcnuj/bin/conahcnuj.sh"' <<<"${RUN}" \
+  || fail "cross-repository run does not use the container's driver"
 
 # The caller template must not pass a driver ref either.
-grep -qF 'uses: conahcnuj/conahcnuj/.github/workflows/issue-driver.yml@' "${TEMPLATE}" || fail "the caller template does not reference issue-driver.yml"
+grep -qF 'uses: conahcnuj/conahcnuj/.github/workflows/issue-driver.yml@' "${TEMPLATE}" \
+  || fail "the caller template does not reference issue-driver.yml"
 if grep -qF 'driver_ref' "${TEMPLATE}"; then
   fail "the caller template still mentions driver_ref"
 fi
 
-echo "cross-repository driver source is pinned to the workflow SHA: passed"
+echo "container image supplies the driver; same-repo checkout is pinned to the workflow SHA: passed"
 echo "Issue auto-drive driver-ref wiring passed"

@@ -111,9 +111,9 @@ jobs:
 
 振る舞い:
 
-- ドライバの checkout は呼び出し側ではなくこの workflow 自身
-  （`job.workflow_repository` at `job.workflow_sha`）から取るため、
-  呼び出し側に `bin/` / `gh-app/` / `lib/` は不要
+- ドライバはコンテナイメージ（`ghcr.io/conahcnuj/conahcnuj:latest`、または
+  `container_image`）に `bin/` / `gh-app/` / `lib/` と opencode ごと同梱されて
+  いるため、呼び出し側にドライバの配置は不要
 - 駆動対象の作業ツリーはドライバ起動前にジョブの global `safe.directory` へ
   登録する。`actions/checkout` の `safe.directory` は一時的な HOME に書かれて
   次のステップには残らないため、runner 所有のディレクトリを root コンテナで
@@ -123,9 +123,9 @@ jobs:
   呼び出し側がピン留めしたドライバのバージョンに依らず起動できる
 - 駆動対象がドライバのリポジトリと異なる場合（他リポジトリからの呼び出し）は、
   対象リポジトリをワーキングツリーのルートへ通常どおり checkout し、
-  ドライバは `install.ps1` で `~/.local` へ配備して実行する（`driver/` のソースツリーは作業ツリーに入れない。`cd target` はしない）。
-  するとブランチ作成・fetch・Verified コミットも、エージェントの編集も、
-  ローカル実行と同じく対象リポジトリに対して行われる
+  コンテナイメージ同梱のドライバ（`/opt/conahcnuj/bin/conahcnuj.sh`）を実行する
+  （`cd target` はしない）。するとブランチ作成・fetch・Verified コミットも、
+  エージェントの編集も、ローカル実行と同じく対象リポジトリに対して行われる
 - バグ報告 issue は常にドライバのリポジトリ（`conahcnuj/conahcnuj`）へ作られるが、
   本文の「Issue/PR」行は実際に駆動した対象（`repository`）を指す（#306）
 - `number` が渡されればジョブは実行される（呼び出し側のイベント種別に
@@ -225,12 +225,13 @@ curl -fsSL https://raw.githubusercontent.com/conahcnuj/conahcnuj/main/.github/wo
   受けてマージする
 
 `uses:` を full-length SHA にピン留めすると、呼び出される `issue-driver.yml`
-だけでなく**ドライバのソース（`bin/` / `lib/` / `gh-app/` / `install.ps1`）も
-その SHA に固定**されます。cross-repo 実行では `job.workflow_repository` の
-`job.workflow_sha`（この workflow ファイル自身の immutable な commit SHA）から
-ドライバを checkout して配備します（code scanning alert #43）。特権 run で
-呼び出し側が指定した ref のコードを実行しないためです。ドライバの修正を
-受け取るには `@main` を使うか、pin を更新してください。
+がその SHA に固定されます。同一リポジトリの実行では対象の checkout も
+`job.workflow_repository` の `job.workflow_sha`（この workflow ファイル自身の
+immutable な commit SHA）に固定され、特権 run で呼び出し側が指定した ref の
+コードを実行しないためです（code scanning alert #43）。他リポジトリからの
+呼び出しでは、その SHA の workflow が指定するコンテナイメージに同梱された
+ドライバが使われます。ドライバの修正を受け取るには `@main` を使うか、
+pin を更新してください。
 
 `secrets: inherit` は caller と同じ organization / enterprise 内の reusable
 workflow でしか使えないため、テンプレートでは secret を**個別に**渡します

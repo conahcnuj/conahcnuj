@@ -102,8 +102,8 @@ jobs:
         shell: bash
     steps:
       # Fail fast on missing/invalid App secrets before spending time on
-      # checkouts and installs: an empty or non-numeric installation id must
-      # never reach the staging step (or the token endpoint).
+      # checkouts: an empty or non-numeric installation id must never reach the
+      # staging step (or the token endpoint).
       - name: Validate required App secrets
         env:
           APP_ID: ${{ secrets.APP_ID }}
@@ -116,118 +116,27 @@ jobs:
           if [[ ! "${INSTALLATION_ID}" =~ ^[0-9]+$ ]]; then echo "::error::Invalid installation-id (must be digits only; do not pass an empty installation id). See Getting started step 3." >&2; exit 1; fi
           if [[ -z "${PRIVATE_KEY}" ]]; then echo "::error::Missing PRIVATE_KEY secret (pass secrets.PRIVATE_KEY). See Getting started step 3." >&2; exit 1; fi
 
-      # Check out the driver source at this workflow file's own immutable SHA
-      # (`job.workflow_sha` in `job.workflow_repository`), never at a caller-
-      # supplied ref. Privileged runs must not execute code checked out from an
-      # untrusted input (code scanning alert #43). For the driver's own
-      # repository it lands in the working tree root (which is also the target),
-      # so a change under test uses its own driver code. For a cross-repository
-      # call it lands in `driver/` so the target repository can be cloned
-      # normally into the root (see below) instead of into a `target/` subdir.
-      # To receive driver fixes, callers should use `@main` or update the SHA
-      # the reusable workflow is pinned to.
-      - name: Check out the driver source (same repository)
+      # opencode and the driver (bin/, lib/, gh-app/) are baked into the
+      # container image (see Dockerfile), so no install-opencode action,
+      # PowerShell bootstrap or install.ps1 deployment is needed. For a run on
+      # the driver's own repository the checkout below is both the target and
+      # the driver source, pinned to this workflow file's own immutable SHA
+      # (`job.workflow_sha` in `job.workflow_repository`), never to a caller-
+      # supplied ref: privileged runs must not execute code checked out from
+      # an untrusted input (code scanning alert #43), and a change under test
+      # uses its own driver code. A cross-repository call checks out only the
+      # target and runs the driver baked into the selected image.
+      - name: Check out the target repository (same repository)
         if: ${{ (inputs.repository || github.repository) == job.workflow_repository }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
 
-      - name: Check out the driver source (cross-repository)
-        if: ${{ (inputs.repository || github.repository) != job.workflow_repository }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: driver
-
-      # opencode is not preinstalled on runners; shared with ci.yml through the
-      # install-opencode composite action (authenticated release lookup so
-      # shared runner IPs do not hit the API rate limit). The composite action
-      # lives in the driver checkout, which is at the root for a same-repository
-      # run and under `driver/` for a cross-repository run.
-      - name: Install opencode
-        if: ${{ (inputs.repository || github.repository) == job.workflow_repository }}
-        uses: conahcnuj/conahcnuj/.github/actions/install-opencode@39c549b16b51fa190463d58031f66d6e2f63319e
-
-      # In a cross-repository run the driver checkout lives under `driver/`,
-      # which a later target checkout can wipe, making a local
-      # `./driver/.github/actions/install-opencode` reference unresolvable
-      # ("Can't find 'action.yml' ... under the driver repo"). Reference the
-      # composite action from the conahcnuj repository directly instead, so no
-      # local checkout of it is needed:
-      # https://github.com/conahcnuj/conahcnuj/blob/HEAD/.github/actions/install-opencode/action.yml
-      - name: Install opencode (cross-repository)
-        if: ${{ (inputs.repository || github.repository) != job.workflow_repository }}
-        uses: conahcnuj/conahcnuj/.github/actions/install-opencode@39c549b16b51fa190463d58031f66d6e2f63319e
-
-      - name: Install the driver (cross-repository)
-        if: ${{ (inputs.repository || github.repository) != job.workflow_repository }}
-        shell: bash
-        run: |
-          # Install using the same procedure as README.md (install.ps1), which
-          # deploys the driver, gh-app (two trees), plugin, global rules and
-          # git-vc. The step may run inside a container image that does not
-          # ship PowerShell, so install pwsh on demand first; install.ps1 itself
-          # is the single source of truth for the layout.
-          if ! command -v pwsh >/dev/null 2>&1 && ! command -v powershell >/dev/null 2>&1; then
-            # Microsoft's PowerShell installer rejects Debian 12
-            # ("ERROR: unsupported Debian version (12)."), so install PowerShell
-            # from Microsoft's package repository directly instead. The .deb
-            # registers the signed repository and works on Debian (incl. 12 /
-            # bookworm) as well as Ubuntu, e.g.
-            # https://packages.microsoft.com/config/debian/12/packages-microsoft-prod.deb
-            if command -v apt-get >/dev/null 2>&1; then
-              SUDO=""
-              if (( EUID != 0 )); then
-                SUDO="sudo"
-              fi
-              # shellcheck disable=SC1091
-              . /etc/os-release
-              ms_url=""
-              case "${ID}" in
-                debian)
-                  ms_url="https://packages.microsoft.com/config/debian/${VERSION_ID%%.*}/packages-microsoft-prod.deb"
-                  ;;
-                ubuntu)
-                  ms_url="https://packages.microsoft.com/config/ubuntu/${VERSION_ID}/packages-microsoft-prod.deb"
-                  ;;
-              esac
-              if [[ -n "${ms_url}" ]]; then
-                tmpdir="$(mktemp -d)"
-                curl -fsSL "${ms_url}" -o "${tmpdir}/packages-microsoft-prod.deb"
-                ${SUDO} dpkg -i "${tmpdir}/packages-microsoft-prod.deb" >/dev/null 2>&1 || true
-                ${SUDO} apt-get update
-                ${SUDO} apt-get install -y powershell
-                rm -rf "${tmpdir}"
-              fi
-            fi
-          fi
-          PWSH=""
-          for candidate in pwsh powershell /usr/bin/pwsh /usr/local/bin/pwsh /opt/microsoft/powershell/7/pwsh; do
-            if command -v "${candidate}" >/dev/null 2>&1; then
-              PWSH="$(command -v "${candidate}")"
-              break
-            elif [[ -x "${candidate}" ]]; then
-              PWSH="${candidate}"
-              break
-            fi
-          done
-          if [[ -z "${PWSH}" ]]; then
-            echo "::error::PowerShell (pwsh/powershell) is required to run install.ps1, but could not be installed." >&2
-            exit 1
-          fi
-          "${PWSH}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${GITHUB_WORKSPACE}/driver/install.ps1"
-          rm -rf "${GITHUB_WORKSPACE}/driver"
-
-      # Check out the target repository normally (into the working tree root)
-      # when it is not the driver's own repository. This runs after the driver
-      # and opencode installs above so a target checkout can never wipe the
-      # `driver/` tree they depend on. The driver is then run with the target
-      # root as its working directory (no `cd target`), so branch creation,
-      # fetches, Verified commits and the agent's edits all act on the target,
-      # matching a local run.
-      - name: Check out the target repository
+      # Check out the target repository into the working tree root so branch
+      # creation, fetches, Verified commits and the agent's edits all act on
+      # the target, matching a local run (no `cd target`).
+      - name: Check out the target repository (cross-repository)
         if: ${{ (inputs.repository || github.repository) != job.workflow_repository }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -271,12 +180,13 @@ jobs:
           if [[ -z "${INSTALLATION_ID}" ]]; then echo "::error::Missing installation-id (do not pass an empty INSTALLATION_ID; pass secrets.INSTALLATION_ID). See Getting started step 3." >&2; exit 1; fi
           if [[ ! "${INSTALLATION_ID}" =~ ^[0-9]+$ ]]; then echo "::error::Invalid installation-id (must be digits only; do not pass an empty installation id). See Getting started step 3." >&2; exit 1; fi
           if [[ -z "${PRIVATE_KEY}" ]]; then echo "::error::Missing PRIVATE_KEY secret (pass secrets.PRIVATE_KEY). See Getting started step 3." >&2; exit 1; fi
+          # The driver resolves ../gh-app relative to its own binary: the
+          # checked-out tree for a same-repository run, the container image's
+          # /opt/conahcnuj for a cross-repository run.
           if [[ "${CROSS_REPO}" == "true" ]]; then
-            ghapp="${HOME}/.local/gh-app"
-            ghapp_config="${HOME}/.config/opencode/gh-app"
+            ghapp="/opt/conahcnuj/gh-app"
           else
             ghapp="${GITHUB_WORKSPACE}/gh-app"
-            ghapp_config="${GITHUB_WORKSPACE}/gh-app"
           fi
           pem="$RUNNER_TEMP/conahcnuj-app.pem"
           printf '%s\n' "$PRIVATE_KEY" > "$pem"
@@ -291,34 +201,28 @@ jobs:
           printf 'APP_SLUG="%s"\n' "${APP_SLUG}" >> "${ghapp}/app.env"
           BOT_USER_ID="$(bash "${ghapp}/bot-user-id.sh")"
           printf 'BOT_USER_ID="%s"\n' "${BOT_USER_ID}" >> "${ghapp}/app.env"
-          if [[ "${CROSS_REPO}" == "true" ]]; then
-            mkdir -p "${ghapp_config}"
-            cp "${ghapp}/app.env" "${ghapp_config}/app.env"
-          fi
 
       - name: Run the conahcnuj driver
         env:
           # The repository to drive: the caller's repository for a reusable
           # call, unless the caller overrides it with `inputs.repository`. Set
           # explicitly (not left empty): for a cross-repository call the target
-          # checkout below puts the driver's own repository name in origin, so
+          # checkout puts the driver's own repository name in origin, so
           # relying on origin detection would drive the wrong repository.
           CONAHCNUJ_REPO: ${{ inputs.repository || github.repository }}
-          # When true the target is a separate checkout (the driver runs from
-          # `driver/` while its working directory is the target root). For the
-          # driver's own repository it runs from the workspace root.
+          # When true the driver comes from the container image while the
+          # working directory is the target checkout root. For the driver's own
+          # repository it runs from the checked-out workspace root.
           CONAHCNUJ_CROSS_REPO: ${{ (inputs.repository || github.repository) != job.workflow_repository }}
           CONAHCNUJ_INPUT: ${{ inputs.number || github.event_name == 'issues' && github.event.issue.number || github.event_name == 'pull_request_review' && github.event.pull_request.number || (github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number) }}
           CONAHCNUJ_EFFORT: ${{ inputs.effort }}
           OPENCODE_DISABLE_AUTOUPDATE: "true"
         run: |
           [[ "${CONAHCNUJ_INPUT}" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid issue or pull request number: ${CONAHCNUJ_INPUT}" >&2; exit 1; }
-          # Absolute path to the driver binary: beside the driver checkout (root
-          # for a same-repository run, `driver/` for a cross-repository run). The
-          # working directory stays the target root, so no `cd` is needed.
+          # The working directory stays the target root, so no `cd` is needed.
           if [[ "${CONAHCNUJ_CROSS_REPO}" == "true" ]]; then
-            driver="${HOME}/.local/bin/conahcnuj"
-            echo "Driving ${CONAHCNUJ_REPO} from the installed driver (target root is the working directory)." >&2
+            driver="/opt/conahcnuj/bin/conahcnuj.sh"
+            echo "Driving ${CONAHCNUJ_REPO} from the container's driver (target root is the working directory)." >&2
           else
             driver="${GITHUB_WORKSPACE}/bin/conahcnuj.sh"
           fi
