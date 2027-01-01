@@ -433,15 +433,16 @@ opencode_round_is_time_budget_exhausted() {
 }
 
 # True when the round's error stream says the model itself is permanently gone:
-# the provider reports it as deprecated, removed, unavailable or otherwise
-# unknown. These are exactly the model-level lines opencode_round_is_environment
-# filters out, so a gone model never drops its whole provider. The driver uses
-# this to remember just that model as dead and skip it in later rounds (#209).
+# the provider reports it as deprecated, removed, unavailable, unknown, or not
+# available in the driver's country/region. These are exactly the model-level
+# lines opencode_round_is_environment filters out ("not (available|supported)"),
+# so a gone model never drops its whole provider. The driver uses this to
+# remember just that model as dead and skip it in later rounds (#209, #1128).
 opencode_round_is_model_gone() {
   local file="${1}"
   [[ -f "${file}" ]] || return 1
   grep -E '"type"[[:space:]]*:[[:space:]]*"(session\.)?error"' "${file}" 2>/dev/null |
-    grep -Eiq 'model .*is unavailable|has been deprecated|is deprecated|no longer supported|model not found|no such model|unknown model|does not exist|Model unavailable|provider\.no-route|provider no route|no route to (this )?model'
+    grep -Eiq 'model .*is unavailable|has been deprecated|is deprecated|no longer supported|model not found|no such model|unknown model|does not exist|Model unavailable|provider\.no-route|provider no route|no route to (this )?model|not available in (your )?(country|region)|not supported in (your )?(country|region)|(country|region) (is )?not supported'
 }
 
 # True when the round carries a provider rate limit: the exact message opencode
