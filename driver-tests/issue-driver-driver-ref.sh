@@ -86,7 +86,7 @@ grep -qF '/opt/conahcnuj/gh-app' <<<"${STAGE}" \
   || fail "app.env is not staged next to the container's bundled driver"
 grep -qF 'command -v conahcnuj' <<<"${STAGE}" \
   || fail "custom images cannot resolve a PATH-installed conahcnuj driver"
-grep -qF '${HOME}/.local/bin/conahcnuj' <<<"${STAGE}" \
+grep -qF "\${HOME}/.local/bin/conahcnuj" <<<"${STAGE}" \
   || fail "custom images cannot resolve an install.ps1 driver under ~/.local"
 grep -qF 'CONAHCNUJ_DRIVER_BIN' <<<"${STAGE}" \
   || fail "the stage step does not pass the resolved driver to the run step"
