@@ -95,4 +95,11 @@ echo "Running: conahcnuj-no-change-needed.sh"
 bash "${HERE}/conahcnuj-no-change-needed.sh"
 echo "PASS: conahcnuj-no-change-needed.sh"
 
+# Regression test for issue #1128: a chain of cancelled input, a geo-blocked
+# model and quota exhaustion must be diagnosed as an environment failure, not
+# a driver bug.
+echo "Running: conahcnuj-unusable-model-chain.sh"
+bash "${HERE}/conahcnuj-unusable-model-chain.sh"
+echo "PASS: conahcnuj-unusable-model-chain.sh"
+
 echo "All tests passed"

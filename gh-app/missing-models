@@ -4,6 +4,8 @@
 # appends a model here when a round proves the model itself is gone, so the
 # knowledge survives across runs (including a fresh CI checkout). Remove a line
 # to let the driver try that model again.
+# geo-blocked: not available in your country
+opencode/crux-alpha-free
 opencode/exo-free
 opencode/ling-3.0-flash-fin-free
 opencode/tidepool-alpha-free

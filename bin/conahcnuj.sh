@@ -1285,9 +1285,13 @@ persist_missing_model() {
 # per model (#276, #1072).
 #
 # A round that dies because the model itself is gone (deprecated, removed,
-# unavailable) says nothing about the provider: only that model is remembered
-# as dead -- in MISSING_MODELS_FILE too, so later runs skip it up front instead
-# of spending a round (and a log full of errors) on it (#209).
+# unavailable, or not available in this region) says nothing about the provider:
+# only that model is remembered as dead -- in MISSING_MODELS_FILE too, so later
+# runs skip it up front instead of spending a round (and a log full of errors)
+# on it (#209, #1128). Cancelled interactive requests are benign in the same
+# sense: neither one is a driver defect, so a run that also hit an
+# environment/quota failure diagnoses the environment rather than filing a bug
+# for the driver (#1128).
 #
 # The base branch (4th arg) is passed only by the review-feedback round, where a
 # model that answers with only a .commit-msg can be complete: the branch already
@@ -1298,7 +1302,7 @@ persist_missing_model() {
 # the other models.
 implement() {
   local title="${1}" body="${2}" extra="${3:-}" workdir model previous_model="" run_failed run_timeout now wrote_message provider tree_changed model_retried head_before head_after committed round_status
-  local dead_providers="" quota_providers="" failed_rounds=0 env_failed_rounds=0 quota_failed_rounds=0 ran_without_failure=0 message_only_rounds=0 clean_noop_rounds=0
+  local dead_providers="" quota_providers="" failed_rounds=0 env_failed_rounds=0 quota_failed_rounds=0 benign_failed_rounds=0 ran_without_failure=0 message_only_rounds=0 clean_noop_rounds=0
   local model_list known_skipped=""
   local base_branch="${4:-}"
   local prompt_override="${5:-}"
@@ -1432,8 +1436,9 @@ implement() {
       if [[ "${run_failed}" == "true" ]]; then
         failed_rounds=$((failed_rounds + 1))
         if [[ "${OPENCODE_ROUND_MODEL_GONE}" == "true" ]]; then
+          benign_failed_rounds=$((benign_failed_rounds + 1))
           persist_missing_model "${model}"
-          echo "Model ${model} failed before completing the work: the model itself is gone (deprecated / removed / unavailable); remembering it as unavailable and skipping it from now on." >&2
+          echo "Model ${model} failed before completing the work: the model itself is gone (deprecated / removed / unavailable in this region); remembering it as unavailable and skipping it from now on." >&2
         elif [[ "${OPENCODE_ROUND_QUOTA_EXHAUSTED}" == "true" ]]; then
           quota_failed_rounds=$((quota_failed_rounds + 1))
           quota_providers="${quota_providers} ${provider}"
@@ -1445,6 +1450,7 @@ implement() {
         elif [[ "${OPENCODE_ROUND_RATE_LIMITED}" == "true" ]]; then
           echo "Model ${model} hit a rate limit; trying the next model without waiting for the retry." >&2
         elif [[ "${OPENCODE_ROUND_INPUT_CANCELLED}" == "true" ]]; then
+          benign_failed_rounds=$((benign_failed_rounds + 1))
           echo "Model ${model} failed before completing the work: cancelled a request for input this run cannot answer; handing off to the next model." >&2
         elif [[ "${OPENCODE_ROUND_TIME_BUDGET_EXHAUSTED}" == "true" ]]; then
           echo "Model ${model} failed before completing the work: opencode exceeded the remaining driver time budget." >&2
@@ -1518,9 +1524,19 @@ implement() {
     return 1
   fi
   echo "ERROR: no available model completed the work (tried: ${OPENCODE_USED_MODELS:-none}; handoffs: ${OPENCODE_HANDOFFS:-none})." >&2
-  if [[ "${failed_rounds}" -gt 0 && "$((env_failed_rounds + quota_failed_rounds))" -eq "${failed_rounds}" ]]; then
+  # A cancelled interactive request or a model that is gone in this region is
+  # not a driver defect either, but on its own it does not explain a failed run
+  # (#1128's chain: Web Search cancelled -> geo-blocked model -> free-tier quota
+  # exhausted). When at least one environment/quota failure happened and every
+  # other round was one of those benign model-level conditions, diagnose the
+  # environment instead of filing a driver bug report. Any unexplained failure
+  # still blames the driver.
+  if [[ "${failed_rounds}" -gt 0 && "$((env_failed_rounds + quota_failed_rounds))" -gt 0 && "$((env_failed_rounds + quota_failed_rounds + benign_failed_rounds))" -eq "${failed_rounds}" ]]; then
     ENVIRONMENT_DOWN="1"
     echo "ERROR: every model round died on an environment error (provider unreachable, credentials rejected, or quota/billing exhausted; providers given up on:${dead_providers}${quota_providers}). Nothing the driver can do about that -- re-run it once its providers are usable again." >&2
+    if [[ "${benign_failed_rounds}" -gt 0 ]]; then
+      echo "The other rounds failed only on benign model-level conditions (cancelled interactive input or models unavailable in this environment), which are not driver defects." >&2
+    fi
   fi
   return 1
 }
