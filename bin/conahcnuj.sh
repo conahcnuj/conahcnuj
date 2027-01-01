@@ -452,12 +452,23 @@ todo_present() {
   return 0
 }
 
+# Default-branch tip OID resolved for this run (set by start_issue / resume_pr).
+# Used as a fallback when callers know only the base branch name: a stale local
+# origin/<base> ref makes the diff look like the branch carries real changes
+# (the base's own newer commits appear as "missing" from HEAD), which falsely
+# trips the "branch already has commits" / "produced no complete work" paths
+# (#1130).
+DEFAULT_BRANCH_OID=""
+
 # Resolve the base ref to compare the feature branch against. Shared by the
 # commit-count helpers below so the empty-initial-commit guard and the
 # skip-implement check agree on which base to use.
 _branch_base_ref() {
   local default_oid="${1}" default_branch="${2}" ref
   ref="${default_oid}"
+  if [[ -z "${ref}" && -n "${DEFAULT_BRANCH_OID:-}" ]]; then
+    ref="${DEFAULT_BRANCH_OID}"
+  fi
   if [[ -z "${ref}" ]] || ! git rev-parse --verify -q "${ref}^{commit}" >/dev/null 2>&1; then
     ref="${default_branch}"
     if [[ -n "${ref}" ]] && git rev-parse --verify -q "origin/${default_branch}" >/dev/null 2>&1; then
@@ -1476,7 +1487,13 @@ implement() {
           echo "Model ${model} left the working tree unchanged and only wrote .commit-msg; handing off to the next model." >&2
           break
         elif [[ "${tree_changed}" == "false" ]]; then
-          if ! branch_has_commits "" "${base_branch}"; then
+          # Decide "nothing to change" from the real diff against the live base
+          # OID, not from branch_has_commits: a stale local origin/<base> ref
+          # (or an initial TODO.jsonl-only commit counted as implementation)
+          # makes the branch look implemented when it carries no code change,
+          # turning a clean no-op round into "produced no complete work" and a
+          # bogus exit 1 / bug report (#1130).
+          if ! branch_has_real_diff "" "${base_branch}"; then
             # Clean tree, no commit, no .commit-msg, and no implementation on
             # the branch: the model deliberately made no code change. Give it
             # one confirmation pass, then hand off to the next model (and let
@@ -2510,6 +2527,9 @@ start_issue() {
   repo_info="$(gh_api_get_repo "${owner}" "${repo}")"
   default_branch="$(printf '%s' "${repo_info}" | cut -d'|' -f1)"
   default_oid="$(printf '%s' "${repo_info}" | cut -d'|' -f2)"
+  # Remember the live default-branch OID for helpers called with only a branch
+  # name (implement / drive), so they compare against the same base as this run.
+  DEFAULT_BRANCH_OID="${default_oid}"
   echo "Default branch: ${default_branch} (${default_oid:0:7})" >&2
 
   # A reopened issue is not necessarily new work. GitHub keeps the pull request
@@ -2681,6 +2701,12 @@ resume_pr() {
   fi
 
   ensure_pr_branch_head "${owner}" "${repo}" "${head}"
+  # Remember the base branch's checked-out tip for the same base-ref helpers as
+  # start_issue: implement()/drive() call them with only the branch name.
+  DEFAULT_BRANCH_OID=""
+  if [[ -n "${base}" ]]; then
+    DEFAULT_BRANCH_OID="$(git rev-parse --verify -q "origin/${base}^{commit}" 2>/dev/null || true)"
+  fi
   # The PR's still-open review threads are gathered here, once, instead of
   # waiting for the review phase to hand them over mid-run.
   COLLECTED_CONTEXT="$(collect_initial_context "${owner}" "${repo}" "${pr}")"
