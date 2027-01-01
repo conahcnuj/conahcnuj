@@ -70,6 +70,7 @@ GitHub App「conahcnuj」のインストールトークンを発行し、`gh` CL
 | `driver-tests/conahcnuj-message-only-resume.sh` | レビュー指摘対応ラウンドで既に実装コミットを持つブランチ（再開した PR）に `.commit-msg` だけ書いたモデルを「完了」として受け入れ、次モデルへ引き継がずレビュアーへ渡すことを検証（#273） | 秘密鍵・ネットワーク不要（`MOCK_OPENCODE_MESSAGE_ONLY` で再現可） |
 | `driver-tests/review-checkpoint.sh` | `review_state_actionable` / `review_feedback_arrived` の判定（Bot レビューは拾い、自分の返信・approved は拾わない）と、制約ポーリング中に新フィードバックを見つけたとき `poll_conditions` が 2 を返すことを検証する（#1070） | 秘密鍵・ネットワーク不要。実行中のドライバがチェックポイントで新規レビューを取り込む動作をモック API tape で検証 |
 | `driver-tests/issue-driver-bot-review.sh` | `workflow_call` で `number` が渡されても `pull_request_review` / `workflow_run` の Bot・approved・open・same-repo 条件を先に適用することと、呼び出しテンプレート側の同じガードを検証する（#1070） | 秘密鍵・ネットワーク不要 |
+| `driver-tests/issue-driver-bot-issue.sh` | bot が作った issue（ドライバのバグ報告）では新しい run を起動せず、`self-improvement` ラベル付きの週次 findings issue だけを例外とすること、`workflow_call` で渡される `number` より先にその判定を行い、テンプレート側にも同じガードがあることを検証する（#1120） | 秘密鍵・ネットワーク不要 |
 | `install.ps1` | `~/.config/opencode`（または `-Destination`）へ配置。加えて `conahcnuj` バイナリ（既定 `~/.local/bin`）と bin 側 `gh-app/`・`lib/` を配置 | gh-app は**2 箇所**へ配備（opencode 設定用とドライバ用）。実 `app.env` があればそれを、無ければ example から作成 |
 | `plugin-tests/install-agents-md.ps1` | `Install-GlobalAgentsMd`（グローバル AGENTS.md への管理ブロック merge）のテスト。実物の `install.ps1` を一時 Destination＋InstallPath で実行し、新規作成・個人ルール保持・再実行の冪等性・未終端ブロックの書換・end マーカー後の個人ルール生存を検証 | pwsh のみ。CI の `install-test` が実行 |
 | `Dockerfile` | conahcnuj 実行用の隔離イメージ（opencode・git・curl・openssl とドライバを同梱） | 秘密鍵・`app.env` は焼き込まない。`ENTRYPOINT` はドライバ |

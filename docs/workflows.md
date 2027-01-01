@@ -58,8 +58,9 @@ CI では行いません。
 - bot（`user.type == Bot`）が作った issue / review は再帰防止のためスキップ。
   例外は `self-improvement` ラベル付きの issue（週次 findings）で、自己研鑽
   ループだけは自分の入口として起動できる。`workflow_call` 経由（呼び出し側が
-  `number` を渡す）でも `pull_request_review` の場合はこの条件を適用するので、
-  CodeQL などの Bot レビュー単独では新しい run を起動しない。concurrency は
+  `number` を渡す）でも `issues` / `pull_request_review` の場合はこの条件を適用
+  するので、Bot が作ったバグ報告 issue や CodeQL などの Bot レビュー単独では
+  新しい run を起動しない（#1120 / #1070）。concurrency は
   workflow ではなく `attempt` job に置く: workflow レベルの group は job の `if`
   より先に評価され、スキップされる Bot レビューの run でも実行中のドライバを
   キャンセルしてしまうため（#1070）
@@ -129,10 +130,11 @@ jobs:
 - バグ報告 issue は常にドライバのリポジトリ（`conahcnuj/conahcnuj`）へ作られるが、
   本文の「Issue/PR」行は実際に駆動した対象（`repository`）を指す（#306）
 - `number` が渡されればジョブは実行される（呼び出し側のイベント種別に
-  依らない）。ただし `pull_request_review` / `workflow_run` では Bot・approved・
-  open・same-repo の条件を `number` より先に適用するので、CodeQL などの Bot
-  レビューや fork のレビューが run を起動することはない（#1070）。`repository`
-  未指定なら呼び出し側リポジトリを駆動する
+  依らない）。ただし `issues` / `pull_request_review` / `workflow_run` では
+  Bot・approved・open・same-repo の条件を `number` より先に適用するので、
+  Bot が作った issue（`self-improvement` ラベル付きを除く）や CodeQL などの
+  Bot レビュー、fork のレビューが run を起動することはない（#1120 / #1070）。
+  `repository` 未指定なら呼び出し側リポジトリを駆動する
 - `GITHUB_TOKEN` の権限は `contents: read` のみ。書き込みはすべて、
   自リポジトリの実行と同じく App のインストールトークンで行う
 

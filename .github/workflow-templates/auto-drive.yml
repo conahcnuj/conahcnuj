@@ -21,15 +21,24 @@ permissions:
 jobs:
   auto-drive:
     name: Auto-drive issue
-    # Defense in depth: the reusable workflow already skips Bot reviews, but a
-    # caller may pin an older revision of it. A Bot review (CodeQL etc.) alone
+    # Defense in depth: the reusable workflow already skips Bot-authored issues
+    # (except labelled `self-improvement` findings) and Bot reviews, but a
+    # caller may pin an older revision of it. A Bot issue would recurse on the
+    # driver's own bug reports (#1120), and a Bot review (CodeQL etc.) alone
     # must not start a run: the driver that is already running picks new review
     # feedback up at its checkpoints (#1070).
     if: >-
-      github.event_name != 'pull_request_review' ||
       (
-        github.event.review.user.type != 'Bot' &&
-        github.event.review.state != 'approved'
+        github.event_name != 'issues' ||
+        github.event.issue.user.type != 'Bot' ||
+        contains(github.event.issue.labels.*.name, 'self-improvement')
+      ) &&
+      (
+        github.event_name != 'pull_request_review' ||
+        (
+          github.event.review.user.type != 'Bot' &&
+          github.event.review.state != 'approved'
+        )
       )
     # `@main` keeps the workflow and the driver source (`bin/` / `lib/` /
     # `gh-app/` / `install.ps1`) current. The reusable workflow checks out the

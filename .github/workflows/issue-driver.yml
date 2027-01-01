@@ -73,14 +73,34 @@ jobs:
     concurrency:
       group: conahcnuj-${{ inputs.number || github.event_name == 'issues' && github.event.issue.number || github.event_name == 'pull_request_review' && github.event.pull_request.number || (github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number) }}
       cancel-in-progress: true
+    # Do not chase the driver's own outputs: the tracking issue and the
+    # bug-report issues are bot-authored and carry no `self-improvement` label,
+    # so they are skipped and the loop cannot recurse (#1120). The weekly
+    # findings issue is bot-authored too but labelled: that label is the only
+    # exception that lets the self-improvement loop start the driver by itself.
+    # A job-level `if` cannot read the `secrets` context, so the check keys off
+    # `user.type` and the label, not a secret. The issues guard is evaluated
+    # before `inputs.number`: a reusable caller passes `number` on `issues`
+    # events too, and that must not bypass the bot filter.
     if: >-
       (
         github.event_name != 'pull_request_review' &&
         github.event_name != 'workflow_run' &&
         (
-          inputs.number ||
-          github.event_name == 'workflow_dispatch' ||
-          github.event_name == 'issues'
+          (
+            github.event_name == 'issues' &&
+            (
+              github.event.issue.user.type != 'Bot' ||
+              contains(github.event.issue.labels.*.name, 'self-improvement')
+            )
+          ) ||
+          (
+            github.event_name != 'issues' &&
+            (
+              inputs.number ||
+              github.event_name == 'workflow_dispatch'
+            )
+          )
         )
       ) ||
       (

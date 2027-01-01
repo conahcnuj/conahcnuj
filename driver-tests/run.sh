@@ -45,6 +45,13 @@ echo "Running: issue-driver-bot-review.sh"
 bash "${HERE}/issue-driver-bot-review.sh"
 echo "PASS: issue-driver-bot-review.sh"
 
+# Regression test for issue #1120: bot-authored issues (the driver's own bug
+# reports) must not start another run, while the weekly self-improvement
+# findings issue stays a labelled exception.
+echo "Running: issue-driver-bot-issue.sh"
+bash "${HERE}/issue-driver-bot-issue.sh"
+echo "PASS: issue-driver-bot-issue.sh"
+
 echo "Running: review-checkpoint.sh"
 bash "${HERE}/review-checkpoint.sh"
 echo "PASS: review-checkpoint.sh"
