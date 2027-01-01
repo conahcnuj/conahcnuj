@@ -503,6 +503,23 @@ branch_has_commits() {
   return 1
 }
 
+# True when HEAD's diff against the base branch contains something other than
+# TODO.jsonl, i.e. a real change a reviewer could review and merge. A branch
+# whose commits only add/empty/remove TODO.jsonl has an empty net diff once the
+# WIP progress file is removed, so there is nothing to hand to the owner.
+branch_has_real_diff() {
+  local ref
+  ref="$(_branch_base_ref "$@")"
+  [[ -n "${ref}" ]] || return 0
+  # Fail open when the base ref is not a commit in this checkout (e.g. an
+  # offline fixture without origin/<base>): a failed `git diff` produces no
+  # output, which must never be mistaken for "branch has no code changes".
+  if ! git rev-parse --verify -q "${ref}^{commit}" >/dev/null 2>&1; then
+    return 0
+  fi
+  git diff --name-only "${ref}" HEAD 2>/dev/null | grep -vE '^TODO(\..*)?$' | grep -q .
+}
+
 # Shape a provider/model id like the plugin's label: `provider (model)`.
 # Only the effort part is missing, which the driver never sees.
 driver_model_value() {
@@ -653,6 +670,11 @@ BUG_REPORTED="0"
 # report then words its opening and closing so the failure reads as the
 # environment, not a driver defect (#149).
 ENVIRONMENT_DOWN="0"
+# Set by implement() when models finished cleanly (no failed rounds, no time
+# budget exhaustion) and deliberately left the tree unchanged with no commit
+# and no .commit-msg on a branch that has no implementation yet: the issue
+# needs no code change, not a driver bug (#1112).
+OPENCODE_NO_WORK_NEEDED="false"
 # Exit code captured by the EXIT trap at runtime ($? is not preserved across a
 # function call). Pre-declared so the trap string's reference is valid.
 bug_exit_code=""
@@ -1276,7 +1298,7 @@ persist_missing_model() {
 # the other models.
 implement() {
   local title="${1}" body="${2}" extra="${3:-}" workdir model previous_model="" run_failed run_timeout now wrote_message provider tree_changed model_retried head_before head_after committed round_status
-  local dead_providers="" quota_providers="" failed_rounds=0 env_failed_rounds=0 quota_failed_rounds=0 ran_without_failure=0
+  local dead_providers="" quota_providers="" failed_rounds=0 env_failed_rounds=0 quota_failed_rounds=0 ran_without_failure=0 message_only_rounds=0 clean_noop_rounds=0
   local model_list known_skipped=""
   local base_branch="${4:-}"
   local prompt_override="${5:-}"
@@ -1284,6 +1306,7 @@ implement() {
   [[ -n "${prompt_override}" ]] && reply_round="true"
   ENVIRONMENT_DOWN="0"
   OPENCODE_ROUND_SIGNAL_KILLED="false"
+  OPENCODE_NO_WORK_NEEDED="false"
   workdir="$(pwd)"
   echo "Implementing with available models..." >&2
   OPENCODE_USED_MODELS=""
@@ -1443,9 +1466,25 @@ implement() {
       else
         ran_without_failure=$((ran_without_failure + 1))
         if [[ "${wrote_message}" == "true" ]]; then
+          message_only_rounds=$((message_only_rounds + 1))
           echo "Model ${model} left the working tree unchanged and only wrote .commit-msg; handing off to the next model." >&2
           break
         elif [[ "${tree_changed}" == "false" ]]; then
+          if ! branch_has_commits "" "${base_branch}"; then
+            # Clean tree, no commit, no .commit-msg, and no implementation on
+            # the branch: the model deliberately made no code change. Give it
+            # one confirmation pass, then hand off to the next model (and let
+            # the post-loop check conclude "nothing to change" if every round
+            # finished cleanly the same way) (#1112).
+            clean_noop_rounds=$((clean_noop_rounds + 1))
+            if [[ "${model_retried}" -eq 0 ]]; then
+              model_retried=1
+              echo "Model ${model} finished cleanly with no changes; confirming once with the same model." >&2
+              continue
+            fi
+            echo "Model ${model} completed the work with no code changes (nothing to change)." >&2
+            break
+          fi
           if [[ "${model_retried}" -eq 0 ]]; then
             model_retried=1
             echo "Model ${model} produced no complete work; retrying once with the same model." >&2
@@ -1460,16 +1499,28 @@ implement() {
       fi
     done
   done
-  echo "ERROR: no available model completed the work (tried: ${OPENCODE_USED_MODELS:-none}; handoffs: ${OPENCODE_HANDOFFS:-none})." >&2
-  if [[ "${failed_rounds}" -gt 0 && "$((env_failed_rounds + quota_failed_rounds))" -eq "${failed_rounds}" ]]; then
-    ENVIRONMENT_DOWN="1"
-    echo "ERROR: every model round died on an environment error (provider unreachable, credentials rejected, or quota/billing exhausted; providers given up on:${dead_providers}${quota_providers}). Nothing the driver can do about that -- re-run it once its providers are usable again." >&2
-  fi
   # A reply round only posts review-thread replies; it may leave the tree
   # untouched and write no .commit-msg, which is still a complete round as
   # long as at least one model ran without an error.
   if [[ "${reply_round}" == "true" && "${ran_without_failure}" -gt 0 ]]; then
     return 0
+  fi
+  # Clean confirmation rounds with no code change on a branch that has no
+  # implementation and a clean work tree: report the "nothing to change"
+  # signal without the no-model-completed ERROR line (which log analyzers and
+  # bug triage read as a failed run) (#1112). Rounds that failed (provider
+  # error, rate limit, timeout, budget exhausted) or left changes behind do
+  # not qualify and keep failing below as before.
+  if [[ "${clean_noop_rounds}" -gt 0 && "${failed_rounds}" -eq 0 && "${message_only_rounds}" -eq 0 && "${OPENCODE_ROUND_TIME_BUDGET_EXHAUSTED}" != "true" ]] \
+    && ! workdir_changed "${workdir}" && [[ ! -s "${workdir}/.commit-msg" ]]; then
+    OPENCODE_NO_WORK_NEEDED="true"
+    echo "Models finished cleanly without code changes; treating the issue as needing no code change." >&2
+    return 1
+  fi
+  echo "ERROR: no available model completed the work (tried: ${OPENCODE_USED_MODELS:-none}; handoffs: ${OPENCODE_HANDOFFS:-none})." >&2
+  if [[ "${failed_rounds}" -gt 0 && "$((env_failed_rounds + quota_failed_rounds))" -eq "${failed_rounds}" ]]; then
+    ENVIRONMENT_DOWN="1"
+    echo "ERROR: every model round died on an environment error (provider unreachable, credentials rejected, or quota/billing exhausted; providers given up on:${dead_providers}${quota_providers}). Nothing the driver can do about that -- re-run it once its providers are usable again." >&2
   fi
   return 1
 }
@@ -1885,6 +1936,22 @@ review_feedback_arrived() {
   [[ -n "${sig}" && "${sig}" != "${last_sig}" ]]
 }
 
+# Clean finish when the models concluded the issue needs no code change (#1112).
+# An early draft PR created only to anchor the run (its only diff against the
+# base is TODO.jsonl, which never belongs on main) is closed so no empty draft
+# or review request is left behind. Exits 0 without filing a bug report.
+# Args: owner repo pr base
+finish_no_work_needed() {
+  local owner="${1}" repo="${2}" pr="${3:-}" base="${4:-}"
+  rm -f .commit-msg .branch-name
+  if [[ -n "${pr}" ]] && ! branch_has_real_diff "" "${base}"; then
+    echo "Closing PR #${pr}: the branch carries no code changes (only TODO.jsonl or nothing at all)." >&2
+    gh_api_close_pr "${owner}" "${repo}" "${pr}" || echo "WARNING: could not close PR #${pr}; continuing." >&2
+  fi
+  echo "No code change is needed to resolve this issue; exiting cleanly." >&2
+  exit 0
+}
+
 # Main state machine. Handles both the fresh-issue path and the resume path.
 # Never auto-merges, but does take the PR to the owner's approval: it asks for
 # review, then keeps polling for the verdict (addressing new feedback, waiting
@@ -1985,6 +2052,8 @@ drive() {
       local produced_change="false"
       if implement "${title}" "${body}" "The pull request for ${branch} could not be opened; GitHub rejects a PR with no changes between the branches. Make a real change so the PR can be created." "${base}"; then
         produced_change="true"
+      elif [[ "${OPENCODE_NO_WORK_NEEDED}" == "true" ]]; then
+        finish_no_work_needed "${owner}" "${repo}" "" "${base}"
       fi
       # Only a round that both changed the tree AND named the commit may be
       # committed: a failed round can leave a dirty tree without a .commit-msg,
@@ -2025,8 +2094,12 @@ drive() {
       fi
       echo "TODO.jsonl still has unfinished tasks; keeping PR #${pr} a draft and continuing the work." >&2
       local todo_change="false"
+      local impl_completed="false"
       if implement "${title}" "${body}" "The per-issue progress file TODO.jsonl is still in the working tree, so the issue is not finished and the pull request is still a draft. Continue the work, keep TODO.jsonl current, and empty it (remove every line, or delete the file) once the issue is fully resolved and the pull request is ready for review." "${base}"; then
         todo_change="true"
+        impl_completed="true"
+      elif [[ "${OPENCODE_NO_WORK_NEEDED}" == "true" ]]; then
+        finish_no_work_needed "${owner}" "${repo}" "${pr}" "${base}"
       fi
       # Same rule as the other rounds: only a dirty tree WITH a .commit-msg is
       # committed; a failed round never crashes the driver.
@@ -2040,8 +2113,20 @@ drive() {
       if [[ "${todo_change}" != "true" ]]; then
         echo "No model produced a change to finish the issue; backing off before retrying." >&2
         rate_limit_poll_sleep "${POLL_CONDITIONS_MIN}" "${POLL_CONDITIONS_MAX}"
+      elif [[ "${impl_completed}" == "true" ]] && ! workdir_changed "$(pwd)" && [[ "$(todo_task_count)" -gt 0 ]]; then
+        echo "The round completed without changing the work and TODO.jsonl still has unfinished tasks; backing off before retrying." >&2
+        rate_limit_poll_sleep "${POLL_CONDITIONS_MIN}" "${POLL_CONDITIONS_MAX}"
       fi
       continue
+    fi
+
+    # A branch whose only diff against the base is TODO.jsonl (e.g. the model
+    # only emptied the placeholder progress file on an early draft branch)
+    # has nothing left to merge once TODO.jsonl is removed. Do not mark it
+    # ready or hand it to the owner; close the empty PR and exit 0 (#1112).
+    if ! todo_present && ! branch_has_real_diff "" "${base}" && ! workdir_changed "$(pwd)" \
+      && [[ "${conflict_state:-false}" != "true" && "${conflict_fix_pushed:-false}" != "true" ]]; then
+      finish_no_work_needed "${owner}" "${repo}" "${pr}" "${base}"
     fi
 
     # TODO.jsonl has no line: the issue is finished, so a draft can become a
@@ -2468,6 +2553,9 @@ start_issue() {
   if ! early_pr="$(ensure_pr "${owner}" "${repo}" "" "${branch}" "${default_branch}" "${title}" "${body}" "${num}" "true")"; then
     echo "PR could not be created for ${branch} -> ${default_branch}; running an implementation round." >&2
     if ! implement "${title}" "${body}" "The pull request for ${branch} could not be opened; GitHub rejects a PR with no changes between the branches. Make a real change so the PR can be created." "${default_branch}"; then
+      if [[ "${OPENCODE_NO_WORK_NEEDED}" == "true" ]]; then
+        finish_no_work_needed "${owner}" "${repo}" "" "${default_branch}"
+      fi
       echo "ERROR: could not implement issue #${num} with any available model." >&2
       if workdir_changed "$(pwd)" && [[ -f ".commit-msg" ]]; then
         commit_changes
@@ -2497,6 +2585,9 @@ start_issue() {
     commit_changes
   else
     if ! implement "${title}" "${body}" "" "${default_branch}"; then
+      if [[ "${OPENCODE_NO_WORK_NEEDED}" == "true" ]]; then
+        finish_no_work_needed "${owner}" "${repo}" "${early_pr}" "${default_branch}"
+      fi
       echo "ERROR: could not implement issue #${num} with any available model." >&2
       if workdir_changed "$(pwd)" && [[ -f ".commit-msg" ]]; then
         commit_changes
@@ -2509,6 +2600,14 @@ start_issue() {
     if workdir_changed "$(pwd)" && [[ -f ".commit-msg" ]]; then
       commit_changes
     fi
+  fi
+
+  # A round can finish (e.g. the agent committed only an emptied TODO.jsonl)
+  # without putting any reviewable change on the branch. Once TODO.jsonl is
+  # removed there is nothing left to merge, so do not hand an empty PR to the
+  # owner or loop in drive(); close the empty early PR and exit cleanly (#1112).
+  if ! branch_has_real_diff "${default_oid}" "${default_branch}" && ! workdir_changed "$(pwd)"; then
+    finish_no_work_needed "${owner}" "${repo}" "${early_pr}" "${default_branch}"
   fi
 
   drive "${owner}" "${repo}" "${early_pr}" "${branch}" "${default_branch}" "${title}" "${body}" "${num}" "true"

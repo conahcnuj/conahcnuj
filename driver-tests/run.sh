@@ -91,4 +91,12 @@ echo "Running: gh-api-quotes.sh"
 bash "${HERE}/gh-api-quotes.sh"
 echo "PASS: gh-api-quotes.sh"
 
+# Regression test for issue #1112: a clean model round that concludes no code
+# change is needed (e.g. a transient health alert already remediated by the
+# repo's own automation) must exit 0 and close the empty early draft PR, not
+# exit 1 and file a driver bug report.
+echo "Running: conahcnuj-no-change-needed.sh"
+bash "${HERE}/conahcnuj-no-change-needed.sh"
+echo "PASS: conahcnuj-no-change-needed.sh"
+
 echo "All tests passed"

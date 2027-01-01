@@ -153,6 +153,7 @@ extract_events() {
       if (index(line, "Ready to merge:") > 0) print "ready_merge"
       if (index(line, "is merged while waiting") > 0 || index(line, "is already merged. Nothing to do.") > 0) print "merged"
       if (index(line, "is closed without merge") > 0) print "closed"
+      if (index(line, "No code change is needed to resolve this issue; exiting cleanly.") > 0) print "no_code_change"
       if (index(line, "the PR could not be read back either") > 0) print "handoff_unconfirmed"
       if (index(line, "every model round died on an environment error") > 0 && index(line, "echo") == 0) print "env_down"
       if (index(line, "ERROR: no available model completed the work") > 0) print "no_model"
@@ -204,7 +205,7 @@ for logfile in ${log_files[@]+"${log_files[@]}"}; do
   rounds=0
   models_in_run=""
   has_any=0 has_handoff=0 has_ready=0 has_merged=0 has_closed=0
-  has_unconfirmed=0 has_env=0 has_nomodel=0 has_budget=0 has_bug=0 has_abnormal=0
+  has_unconfirmed=0 has_env=0 has_nomodel=0 has_budget=0 has_bug=0 has_abnormal=0 has_nochange=0
   file_session_handoffs=0 file_prs=0 file_reviews=0 file_bugs=0 file_budget_stops=0
   excerpts=""
 
@@ -244,6 +245,7 @@ for logfile in ${log_files[@]+"${log_files[@]}"}; do
       ready_merge) has_ready=1 ;;
       merged) has_merged=1 ;;
       closed) has_closed=1 ;;
+      no_code_change) has_nochange=1 ;;
       handoff_unconfirmed) has_unconfirmed=1 ;;
       env_down) has_env=1 ;;
       no_model) has_nomodel=1 ;;
@@ -280,6 +282,10 @@ for logfile in ${log_files[@]+"${log_files[@]}"}; do
     outcome="handoff-unconfirmed"
     severity="informational"
     title="handoff-unconfirmed: the review request could not be read back"
+  elif [[ ${has_nochange} -gt 0 ]]; then
+    outcome="no-code-change"
+    severity=""
+    title=""
   elif [[ ${has_ready} -gt 0 ]]; then
     outcome="ready-to-merge"
     severity=""
@@ -381,7 +387,7 @@ printf 'Analyzed %d run log(s): %d finding(s), %d actionable.\n\n' \
 printf '## Outcomes\n\n'
 printf '| outcome | runs |\n| --- | ---: |\n'
 for outcome in environment-down no-model-completed time-budget-exhausted bug-reported \
-  handoff-unconfirmed unknown no-driver-output ready-to-merge handed-off merged closed; do
+  handoff-unconfirmed unknown no-driver-output ready-to-merge handed-off merged closed no-code-change; do
   count="${outcome_runs["${outcome}"]:-0}"
   if [[ "${count}" -gt 0 ]]; then
     printf '| %s | %d |\n' "${outcome}" "${count}"

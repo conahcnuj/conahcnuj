@@ -53,6 +53,30 @@ grep -q '\[run-101.log\](https://github.com/conahcnuj/conahcnuj/actions/runs/101
 grep -q '| opencode/alpha | 1 | 1 | 0 | 0 | 0 | 0 |' <<<"${out}" \
   || { echo "FAIL: per-model round table row is wrong"; exit 1; }
 
+# --- clean "no code change needed" exit (#1112): not a finding ---------------
+# A model that cleanly concludes nothing needs changing leaves the branch with
+# no implementation and no hand-off; the driver exits 0. It must classify as
+# no-code-change (non-actionable), never no-model-completed or unknown.
+mkdir -p "${ROOT}/nochange"
+cat > "${ROOT}/nochange/run-105.log" <<'EOF'
+opencode: trying model opencode/big-pickle
+Model opencode/big-pickle completed the work with no code changes (nothing to change).
+Models finished cleanly without code changes; treating the issue as needing no code change.
+Closing PR #124: the branch carries no code changes (only TODO.jsonl or nothing at all).
+No code change is needed to resolve this issue; exiting cleanly.
+EOF
+cat > "${ROOT}/nochange/run-106.log" <<'EOF'
+opencode: trying model opencode/big-pickle
+Model opencode/big-pickle completed the work with no code changes (nothing to change).
+Models finished cleanly without code changes; treating the issue as needing no code change.
+No code change is needed to resolve this issue; exiting cleanly.
+EOF
+out="$(bash "${REPORT}" "${ROOT}/nochange")"
+grep -q '<!-- auto-drive-report runs=2 findings=0 actionable=0 -->' <<<"${out}" \
+  || { echo "FAIL: no-code-change runs must produce findings=0 actionable=0"; echo "${out}"; exit 1; }
+grep -q '| no-code-change | 2 |' <<<"${out}" \
+  || { echo "FAIL: the no-code-change outcome must be counted"; exit 1; }
+
 # --- a bad week: mixed outcomes, one actionable finding ---------------------
 mkdir -p "${ROOT}/mixed"
 # Environment outage: informational, never dispatched on its own.
