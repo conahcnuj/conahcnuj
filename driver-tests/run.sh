@@ -108,4 +108,11 @@ echo "Running: conahcnuj-unusable-model-chain.sh"
 bash "${HERE}/conahcnuj-unusable-model-chain.sh"
 echo "PASS: conahcnuj-unusable-model-chain.sh"
 
+# Regression test for the environment-failure report chain (#1138 -> #1140):
+# bot-authored issues (and Bot reviews) must not start auto-drive runs unless
+# the issue carries the self-improvement label.
+echo "Running: issue-driver-bot-issue.sh"
+bash "${HERE}/issue-driver-bot-issue.sh"
+echo "PASS: issue-driver-bot-issue.sh"
+
 echo "All tests passed"

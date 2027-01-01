@@ -73,6 +73,11 @@ jobs:
     concurrency:
       group: conahcnuj-${{ inputs.number || github.event_name == 'issues' && github.event.issue.number || github.event_name == 'pull_request_review' && github.event.pull_request.number || (github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number) }}
       cancel-in-progress: true
+    # Bot-authored issues (the driver's own bug reports, weekly tracking issues)
+    # must not start another auto-drive run: during a provider outage that would
+    # chain environment-failure reports into more failing runs. Only the weekly
+    # self-improvement findings issues carry the `self-improvement` label and are
+    # allowed through. Manual dispatch and workflow_call still work.
     if: >-
       (
         github.event_name != 'pull_request_review' &&
@@ -80,11 +85,18 @@ jobs:
         (
           inputs.number ||
           github.event_name == 'workflow_dispatch' ||
-          github.event_name == 'issues'
+          (
+            github.event_name == 'issues' &&
+            (
+              github.event.issue.user.type != 'Bot' ||
+              contains(github.event.issue.labels.*.name, 'self-improvement')
+            )
+          )
         )
       ) ||
       (
         github.event_name == 'pull_request_review' &&
+        github.event.review.user.type != 'Bot' &&
         github.event.pull_request.state == 'open' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.review.state != 'approved'
