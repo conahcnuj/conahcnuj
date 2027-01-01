@@ -57,7 +57,8 @@ export GH_API_TEST_MODE=1
 export OPENCODE_TEST_MODE=1
 export CONAHCNUJ_REPO="conahcnuj/conahcnuj"
 export CONAHCNUJ_MISSING_MODELS_FILE="${MISSING}"
-export MOCK_OPENCODE_MODELS="$(printf '%s\n' opencode/input-a opencode/geo-b opencode/quota-c opencode/unreached-d)"
+MOCK_OPENCODE_MODELS="$(printf '%s\n' opencode/input-a opencode/geo-b opencode/quota-c opencode/unreached-d)"
+export MOCK_OPENCODE_MODELS
 
 LOG1="${ROOT}/run1.log"
 RC1=0
