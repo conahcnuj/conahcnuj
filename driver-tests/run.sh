@@ -102,4 +102,10 @@ echo "Running: conahcnuj-unusable-model-chain.sh"
 bash "${HERE}/conahcnuj-unusable-model-chain.sh"
 echo "PASS: conahcnuj-unusable-model-chain.sh"
 
+# Regression test for issue #1136: a model that finished its work but cannot
+# end its --auto session must not spin on no-op calls until quota runs out.
+echo "Running: conahcnuj-stuck-loop.sh"
+bash "${HERE}/conahcnuj-stuck-loop.sh"
+echo "PASS: conahcnuj-stuck-loop.sh"
+
 echo "All tests passed"
