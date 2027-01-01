@@ -18,7 +18,7 @@ WF="${REPO}/.github/workflows/issue-driver.yml"
 [[ -f "${WF}" ]] || { echo "FAIL: missing ${WF}"; exit 1; }
 
 # The cross-repo branch must guard the image path before writing app.env.
-# shellcheck disable=SC2016 # matching literal ${ghapp} in the workflow YAML
+# shellcheck disable=SC2016 # matching literal shell text in the workflow
 grep -Fq 'if [[ ! -d "${ghapp}" ]]; then' "${WF}" \
   || { echo "FAIL: issue-driver.yml does not guard a missing cross-repo gh-app dir"; exit 1; }
 grep -Fq 'The image is stale' "${WF}" \
@@ -29,7 +29,7 @@ grep -Fq 'container_image' "${WF}" \
 # The guard must sit after the cross-repo path is selected and before the
 # app.env write.
 guard_line="$(grep -n 'The image is stale' "${WF}" | head -1 | cut -d: -f1)"
-# shellcheck disable=SC2016 # matching literal ${ghapp} in the workflow YAML
+# shellcheck disable=SC2016 # matching literal shell text in the workflow
 write_line="$(grep -n 'cat > "${ghapp}/app.env" <<EOF' "${WF}" | head -1 | cut -d: -f1)"
 [[ -n "${guard_line}" ]] || { echo "FAIL: missing stale-image guard"; exit 1; }
 [[ -n "${write_line}" ]] || { echo "FAIL: missing app.env write"; exit 1; }
