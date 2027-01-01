@@ -8,8 +8,11 @@
 # (`job.workflow_repository` at `job.workflow_sha`), never to a caller-supplied
 # input or a mutable ref (code scanning alert #43), so a change under test uses
 # its own driver code. A cross-repository call checks out only the target and
-# runs the driver baked into the image: no `driver/` checkout, PowerShell
-# bootstrap, `install.ps1` deployment or opencode install step should remain.
+# runs the driver from the selected image: the published image bundles it under
+# /opt/conahcnuj, and a custom container_image may have it installed by
+# install.ps1 (<prefix>/bin/conahcnuj with gh-app and lib beside it). No
+# `driver/` checkout, PowerShell bootstrap, `install.ps1` deployment or
+# opencode install step should remain in the workflow.
 #
 # No secrets, no network.
 set -euo pipefail
@@ -79,10 +82,16 @@ grep -qF "ref: \${{ job.workflow_sha }}" <<<"${SAME}" \
 grep -qF "repository: \${{ inputs.repository || github.repository }}" <<<"${CROSS}" \
   || fail "cross-repository checkout does not use the target repository"
 
-grep -qF 'ghapp="/opt/conahcnuj/gh-app"' <<<"${STAGE}" \
-  || fail "app.env is not staged next to the container's driver"
-grep -qF 'driver="/opt/conahcnuj/bin/conahcnuj.sh"' <<<"${RUN}" \
-  || fail "cross-repository run does not use the container's driver"
+grep -qF '/opt/conahcnuj/gh-app' <<<"${STAGE}" \
+  || fail "app.env is not staged next to the container's bundled driver"
+grep -qF 'command -v conahcnuj' <<<"${STAGE}" \
+  || fail "custom images cannot resolve a PATH-installed conahcnuj driver"
+grep -qF "\${HOME}/.local/bin/conahcnuj" <<<"${STAGE}" \
+  || fail "custom images cannot resolve an install.ps1 driver under ~/.local"
+grep -qF 'CONAHCNUJ_DRIVER_BIN' <<<"${STAGE}" \
+  || fail "the stage step does not pass the resolved driver to the run step"
+grep -qF 'CONAHCNUJ_DRIVER_BIN:-/opt/conahcnuj/bin/conahcnuj.sh' <<<"${RUN}" \
+  || fail "cross-repository run does not use the resolved container driver"
 
 # The caller template must not pass a driver ref either.
 grep -qF 'uses: conahcnuj/conahcnuj/.github/workflows/issue-driver.yml@' "${TEMPLATE}" \

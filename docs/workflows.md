@@ -90,7 +90,7 @@ CI では行いません。
 | `number` | ○ | - | 駆動する issue / PR 番号 |
 | `repository` | - | 呼び出し側 | `owner/name` 形式の対象リポジトリ |
 | `environment` | - | `conahcnuj` | App の secrets を持つ environment 名 |
-| `container_image` | - | `ghcr.io/conahcnuj/conahcnuj:latest` | attempt ジョブを実行するコンテナイメージ。既定はこのリポジトリで配布している GHCR イメージ（別イメージを使う場合は明示指定） |
+| `container_image` | - | `ghcr.io/conahcnuj/conahcnuj:latest` | attempt ジョブを実行するコンテナイメージ。既定はこのリポジトリで配布している GHCR イメージ。別イメージを使う場合は opencode と conahcnuj ドライバ（`/opt/conahcnuj` 同梱、または `install.ps1` で配置）を含める |
 
 secret（`APP_ID` / `INSTALLATION_ID` / `PRIVATE_KEY`）は必須。同一
 organization / enterprise 内なら `secrets: inherit`、それ以外は名前付きで渡す。
@@ -113,7 +113,11 @@ jobs:
 
 - ドライバはコンテナイメージ（`ghcr.io/conahcnuj/conahcnuj:latest`、または
   `container_image`）に `bin/` / `gh-app/` / `lib/` と opencode ごと同梱されて
-  いるため、呼び出し側にドライバの配置は不要
+  いるため、呼び出し側にドライバの配置は不要。`container_image` で独自イメージを
+  使う場合も、`/opt/conahcnuj` に同梱するか、`install.ps1` の配置
+  （`<prefix>/bin/conahcnuj` と `gh-app` / `lib`）にしておけば、実行時に
+  `/opt/conahcnuj` を優先しつつ PATH 上や `~/.local/bin` のインストール済み
+  ドライバも見つけてその隣の `gh-app` に `app.env` を置く
 - 駆動対象の作業ツリーはドライバ起動前にジョブの global `safe.directory` へ
   登録する。`actions/checkout` の `safe.directory` は一時的な HOME に書かれて
   次のステップには残らないため、runner 所有のディレクトリを root コンテナで
@@ -123,7 +127,8 @@ jobs:
   呼び出し側がピン留めしたドライバのバージョンに依らず起動できる
 - 駆動対象がドライバのリポジトリと異なる場合（他リポジトリからの呼び出し）は、
   対象リポジトリをワーキングツリーのルートへ通常どおり checkout し、
-  コンテナイメージ同梱のドライバ（`/opt/conahcnuj/bin/conahcnuj.sh`）を実行する
+  コンテナイメージのドライバ（既定イメージの `/opt/conahcnuj/bin/conahcnuj.sh`、
+  または独自イメージで `install.ps1` により配置されたもの）を実行する
   （`cd target` はしない）。するとブランチ作成・fetch・Verified コミットも、
   エージェントの編集も、ローカル実行と同じく対象リポジトリに対して行われる
 - バグ報告 issue は常にドライバのリポジトリ（`conahcnuj/conahcnuj`）へ作られるが、
