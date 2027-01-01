@@ -185,6 +185,10 @@ jobs:
           # /opt/conahcnuj for a cross-repository run.
           if [[ "${CROSS_REPO}" == "true" ]]; then
             ghapp="/opt/conahcnuj/gh-app"
+            if [[ ! -d "${ghapp}" ]]; then
+              echo "::error::${ghapp} not found in the container image. The image is stale; publish a current image from main (or a release) or set container_image to a current sha- tag." >&2
+              exit 1
+            fi
           else
             ghapp="${GITHUB_WORKSPACE}/gh-app"
           fi

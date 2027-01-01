@@ -59,6 +59,10 @@ echo "Running: issue-driver-driver-ref.sh"
 bash "${HERE}/issue-driver-driver-ref.sh"
 echo "PASS: issue-driver-driver-ref.sh"
 
+echo "Running: issue-driver-stale-image.sh"
+bash "${HERE}/issue-driver-stale-image.sh"
+echo "PASS: issue-driver-stale-image.sh"
+
 # Regression test for issue #1069: a reopened issue whose change already merged
 # must end cleanly instead of exhausting every model and filing a bug report.
 echo "Running: conahcnuj-already-resolved.sh"
