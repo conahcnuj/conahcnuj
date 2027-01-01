@@ -95,6 +95,12 @@ echo "Running: conahcnuj-no-change-needed.sh"
 bash "${HERE}/conahcnuj-no-change-needed.sh"
 echo "PASS: conahcnuj-no-change-needed.sh"
 
+# Regression test for issue #1130: a stale local origin/<default_branch> ref
+# must not turn a clean no-op round into "produced no complete work" / exit 1.
+echo "Running: conahcnuj-no-change-needed-stale-base.sh"
+bash "${HERE}/conahcnuj-no-change-needed-stale-base.sh"
+echo "PASS: conahcnuj-no-change-needed-stale-base.sh"
+
 # Regression test for issue #1128: a chain of cancelled input, a geo-blocked
 # model and quota exhaustion must be diagnosed as an environment failure, not
 # a driver bug.
