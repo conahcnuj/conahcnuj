@@ -75,6 +75,20 @@ OPENCODE_ROUND_INPUT_CANCELLED="false"
 # timeout, ...). Not an environment error and not a model that is gone.
 OPENCODE_ROUND_SIGNAL_KILLED="false"
 
+# Whether the round was stopped because the model got stuck repeating the
+# exact same tool call with no progress (e.g. running `true` over and over
+# while trying to figure out how to end its session). Not an environment
+# error: the provider works, so the next model is tried with the same
+# session (#1136). opencode_run sets it for every round.
+OPENCODE_ROUND_STUCK_LOOP="false"
+
+# Whether the round was stopped after the agent's commit had already landed:
+# the work was done, but the model could not end its own session and kept
+# burning tokens/quota in a loop. The driver accepts the round as completed
+# through its normal `committed` check (#1136). opencode_run sets it for
+# every round.
+OPENCODE_ROUND_COMMITTED_STOP="false"
+
 # Probe whether a candidate opencode binary actually runs. Under WSL with
 # interop unavailable a Windows binary is "found" (it sits on a /mnt path and
 # command -v / -f succeed) but executing it fails with "Exec format error", so
@@ -545,6 +559,81 @@ opencode_round_is_rate_limited() {
   return 1
 }
 
+# True when the round's JSON event stream shows the model issuing the exact
+# same tool call repeatedly with no progress between them. A model that has
+# finished its work sometimes loses sight of how to end an --auto session and
+# loops on a no-op command (`true`, ...), burning the account's quota until
+# "Free usage limit reached" kills it (#1136). Text, reasoning and step events
+# are ignored so reasoning about the loop between two identical calls does not
+# hide the repetition; only completed / errored tool_use events count (the
+# initial "running" snapshot of the same call is skipped). The fingerprint is
+# the tool name plus its raw input object, so any repeated tool call is caught
+# (same bash command, same file read, same edit with identical arguments),
+# without needing jq or node. Args: output_file [repeat_limit].
+opencode_round_is_stuck_loop() {
+  local file="${1}"
+  local limit="${2:-${CONAHCNUJ_LOOP_REPEAT_LIMIT:-6}}"
+  [[ -f "${file}" && "${limit}" =~ ^[0-9]+$ && "${limit}" -gt 0 ]] || return 1
+  # Bound the scan to the tail: a streak of identical calls is always recent,
+  # and the watchdog re-runs this every second while a round is alive.
+  local found
+  found="$(tail -n 1500 "${file}" | awk -v LIMIT="${limit}" '
+function val_end(s, i,  c, j, depth) {
+  c = substr(s, i, 1)
+  if (c == "\"") {
+    j = i + 1
+    while (j <= length(s)) {
+      c = substr(s, j, 1)
+      if (c == "\\") { j += 2; continue }
+      if (c == "\"") return j
+      j++
+    }
+    return length(s)
+  }
+  if (c != "{" && c != "[") {
+    j = i
+    while (j <= length(s)) {
+      c = substr(s, j, 1)
+      if (c == "," || c == "}" || c == "]") break
+      j++
+    }
+    return j - 1
+  }
+  depth = 0
+  j = i
+  while (j <= length(s)) {
+    c = substr(s, j, 1)
+    if (c == "\"") { j = val_end(s, j) + 1; continue }
+    if (c == "{" || c == "[") depth++
+    else if (c == "}" || c == "]") {
+      depth--
+      if (depth == 0) return j
+    }
+    j++
+  }
+  return length(s)
+}
+function field(s, key, start,  re, i, off) {
+  off = start ? start - 1 : 0
+  re = "\"" key "\"[ \t]*:[ \t]*"
+  if (!match(substr(s, off + 1), re)) return ""
+  i = off + RSTART + RLENGTH
+  return substr(s, i, val_end(s, i) - i + 1)
+}
+/"type"[ \t]*:[ \t]*"tool_use"/ {
+  part = field($0, "part")
+  state = field(part, "state")
+  status = field(state, "status")
+  if (status != "\"completed\"" && status != "\"error\"") next
+  fp = field(part, "tool") "|" field(state, "input")
+  if (fp == prev) count++
+  else { prev = fp; count = 1 }
+  if (count >= LIMIT) { print count; exit }
+}
+' 2>/dev/null || true)"
+  [[ -n "${found}" ]]
+}
+
 # True when the round died because the model asked for input this
 # non-interactive run cannot provide: opencode cancels the form and fails the
 # round with "Cancelled a request for input this run cannot answer: <title>"
@@ -585,6 +674,8 @@ opencode_run() {
   OPENCODE_ROUND_INPUT_CANCELLED="false"
   OPENCODE_ROUND_TIME_BUDGET_EXHAUSTED="false"
   OPENCODE_ROUND_SIGNAL_KILLED="false"
+  OPENCODE_ROUND_STUCK_LOOP="false"
+  OPENCODE_ROUND_COMMITTED_STOP="false"
   # A caller may supply the whole prompt (the feedback reply round does): it
   # then takes precedence over both the hand-off and the implementation prompt
   # so the reply instructions and thread ids actually reach the model.
@@ -729,7 +820,12 @@ opencode_run() {
       esac
     done
     unset _sk_var
-    if [[ "${MOCK_OPENCODE_ERROR:-}" == "${model}" || "${OPENCODE_ROUND_SIGNAL_KILLED}" == "true" || "${OPENCODE_ROUND_ENVIRONMENT}" == "true" || "${OPENCODE_ROUND_MODEL_GONE}" == "true" || "${OPENCODE_ROUND_QUOTA_EXHAUSTED}" == "true" || "${OPENCODE_ROUND_RATE_LIMITED}" == "true" || "${OPENCODE_ROUND_TIME_BUDGET_EXHAUSTED}" == "true" || ( "${OPENCODE_ROUND_INPUT_CANCELLED}" == "true" && "${_mock_input_cancelled_committed}" != "true" ) ]]; then
+    # MOCK_OPENCODE_STUCK_LOOP lists the models whose round gets stuck
+    # repeating a tool call (cut short by the loop watchdog in real mode).
+    if [[ " ${MOCK_OPENCODE_STUCK_LOOP:-} " == *" ${model} "* ]]; then
+      OPENCODE_ROUND_STUCK_LOOP="true"
+    fi
+    if [[ "${MOCK_OPENCODE_ERROR:-}" == "${model}" || "${OPENCODE_ROUND_SIGNAL_KILLED}" == "true" || "${OPENCODE_ROUND_ENVIRONMENT}" == "true" || "${OPENCODE_ROUND_MODEL_GONE}" == "true" || "${OPENCODE_ROUND_QUOTA_EXHAUSTED}" == "true" || "${OPENCODE_ROUND_RATE_LIMITED}" == "true" || "${OPENCODE_ROUND_STUCK_LOOP}" == "true" || "${OPENCODE_ROUND_TIME_BUDGET_EXHAUSTED}" == "true" || ( "${OPENCODE_ROUND_INPUT_CANCELLED}" == "true" && "${_mock_input_cancelled_committed}" != "true" ) ]]; then
       if [[ -d "${workdir}" && -w "${workdir}" ]]; then
         printf 'partial change from %s\n' "${model}" >> "${workdir}/conahcnuj.mock"
       fi
@@ -739,6 +835,8 @@ opencode_run() {
         echo "opencode: mock cancelled input for ${model} (round stops immediately)" >&2
       elif [[ "${OPENCODE_ROUND_RATE_LIMITED}" == "true" ]]; then
         echo "opencode: mock rate limit for ${model} (round stops immediately)" >&2
+      elif [[ "${OPENCODE_ROUND_STUCK_LOOP}" == "true" ]]; then
+        echo "opencode: mock stuck loop for ${model} (round stops immediately)" >&2
       elif [[ "${OPENCODE_ROUND_TIME_BUDGET_EXHAUSTED}" == "true" ]]; then
         echo "opencode: mock time budget exceeded for ${model} (round stops immediately)" >&2
       elif [[ "${OPENCODE_ROUND_SIGNAL_KILLED}" == "true" ]]; then
@@ -903,19 +1001,37 @@ opencode_run() {
 
   # opencode sits out a rate limit for minutes (its own retry backoff, nothing
   # useful on stdout) before the --format json error event finally appears.
-  # To cut a round short the moment the limit shows up, opencode runs against
-  # two FIFOs: a consumer tees stdout for the renderer and the session id, a
+  # To cut a round short the moment the limit shows up -- and to stop a model
+  # that has committed its work but cannot end its own --auto session, or that
+  # repeats the same tool call in a loop (#1136) -- opencode runs against two
+  # FIFOs: a consumer tees stdout for the renderer and the session id, a
   # second keeps opencode's own log (--print-logs -> stderr, where the retry
   # diagnostics actually land) in a file, and a tiny watchdog kills the process
-  # as soon as either shows the rate-limit tell (#155). The consumers read a
-  # FIFO, so they exit on EOF the moment opencode closes it -- no orphans, no
-  # extra pids to chase. When FIFOs are unavailable the plain tee pipeline is
-  # kept and the rate limit is only detected at the end of the round.
-  local out_fifo err_fifo err_file consumer_pid err_pid rate_aborted
+  # as soon as any of those tells shows up (#155). The consumers read a FIFO,
+  # so they exit on EOF the moment opencode closes it -- no orphans, no extra
+  # pids to chase. When FIFOs are unavailable the plain tee pipeline is kept
+  # and the post-run classification still catches those conditions.
+  local out_fifo err_fifo err_file consumer_pid err_pid rate_aborted loop_aborted commit_aborted
+  local head_before committed_ticks commit_ticks_limit watch_seconds commit_grace loop_limit
   out_fifo="${output_file}.out"
   err_fifo="${output_file}.errfifo"
   err_file="${output_file}.err"
   rate_aborted="false"
+  loop_aborted="false"
+  commit_aborted="false"
+  head_before=""
+  if [[ -d "${workdir}" ]]; then
+    head_before="$(git -C "${workdir}" rev-parse HEAD 2>/dev/null || true)"
+  fi
+  watch_seconds="${CONAHCNUJ_RATE_LIMIT_WATCH_SECONDS:-1}"
+  [[ "${watch_seconds}" =~ ^[0-9]+([.][0-9]+)?$ && "${watch_seconds}" != "0" && "${watch_seconds}" != "0.0" ]] || watch_seconds="1"
+  loop_limit="${CONAHCNUJ_LOOP_REPEAT_LIMIT:-6}"
+  commit_grace="${CONAHCNUJ_COMMIT_GRACE_SECONDS:-5}"
+  commit_ticks_limit=0
+  if [[ "${commit_grace}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    commit_ticks_limit="$(awk -v g="${commit_grace}" -v w="${watch_seconds}" 'BEGIN { q = g / w; n = int(q); if (q > n) n++; if (n < 1) n = 1; print n }')"
+  fi
+  committed_ticks=0
   if mkfifo "${out_fifo}" "${err_fifo}" 2>/dev/null; then
     "${oc_env[@]}" "${executable[@]}" "${args[@]}" < "${prompt_file}" >"${out_fifo}" 2>"${err_fifo}" &
     local opencode_pid=$!
@@ -930,11 +1046,35 @@ opencode_run() {
         kill -TERM "${opencode_pid}" 2>/dev/null || true
         break
       fi
+      if opencode_round_is_stuck_loop "${output_file}" "${loop_limit}"; then
+        loop_aborted="true"
+        echo "opencode: ${model} repeated the same tool call ${loop_limit} times without progress; stopping this model." >&2
+        kill -TERM "${opencode_pid}" 2>/dev/null || true
+        break
+      fi
+      # The agent's part ends with a commit (`git vc`). Sometimes the model
+      # then gets lost trying to end the session and loops until the account's
+      # free usage limit is reached (#1136). Once HEAD has moved, give it a
+      # short grace to emit a final answer on its own, then stop the round:
+      # implement() already accepts any round with a commit as completed.
+      if [[ -n "${head_before}" && "${commit_ticks_limit}" -gt 0 ]]; then
+        local head_now
+        head_now="$(git -C "${workdir}" rev-parse HEAD 2>/dev/null || true)"
+        if [[ -n "${head_now}" && "${head_now}" != "${head_before}" ]]; then
+          committed_ticks=$((committed_ticks + 1))
+          if [[ "${committed_ticks}" -ge "${commit_ticks_limit}" ]]; then
+            commit_aborted="true"
+            echo "opencode: ${model} committed the work but did not end its session; stopping the round." >&2
+            kill -TERM "${opencode_pid}" 2>/dev/null || true
+            break
+          fi
+        fi
+      fi
       # Wait for either opencode to exit or the watch interval to elapse,
       # whichever comes first: a fixed sleep would keep the round (and the
       # offline tests that drive it with a fast-exiting fake opencode) blocked
       # for the whole interval even after the process is gone.
-      ( sleep "${CONAHCNUJ_RATE_LIMIT_WATCH_SECONDS:-1}" ) & local _watch_sleeper=$!
+      ( sleep "${watch_seconds}" ) & local _watch_sleeper=$!
       wait -n "${opencode_pid}" "${_watch_sleeper}" 2>/dev/null || true
       kill "${_watch_sleeper}" 2>/dev/null || true
       wait "${_watch_sleeper}" 2>/dev/null || true
@@ -966,6 +1106,14 @@ opencode_run() {
   if [[ "${status}" != "0" ]] && { [[ "${rate_aborted}" == "true" ]] || opencode_round_is_rate_limited "${output_file}" "${err_file}"; }; then
     OPENCODE_ROUND_RATE_LIMITED="true"
   fi
+  # A watchdog stop is classified independent of the watch path (FIFO or
+  # fallback), so the driver can tell a stuck model from a broken provider.
+  if [[ "${status}" != "0" ]] && { [[ "${loop_aborted}" == "true" ]] || opencode_round_is_stuck_loop "${output_file}" "${loop_limit}"; }; then
+    OPENCODE_ROUND_STUCK_LOOP="true"
+  fi
+  if [[ "${status}" != "0" && "${commit_aborted}" == "true" ]]; then
+    OPENCODE_ROUND_COMMITTED_STOP="true"
+  fi
   if [[ "${status}" != "0" ]] && opencode_round_is_time_budget_exhausted "${output_file}" "${err_file}"; then
     OPENCODE_ROUND_TIME_BUDGET_EXHAUSTED="true"
   fi
@@ -994,7 +1142,7 @@ opencode_run() {
   # from an external pkill, a CI timeout, ...) is a terminal condition, not a
   # driver defect: stop the run cleanly instead of filing a bug report (#1025).
   if [[ "${status}" -ge 128 ]] 2>/dev/null; then
-    if [[ "${OPENCODE_ROUND_TIME_BUDGET_EXHAUSTED}" != "true" && "${OPENCODE_ROUND_RATE_LIMITED}" != "true" && "${OPENCODE_ROUND_INPUT_CANCELLED}" != "true" && "${OPENCODE_ROUND_ENVIRONMENT}" != "true" && "${OPENCODE_ROUND_QUOTA_EXHAUSTED}" != "true" && "${OPENCODE_ROUND_MODEL_GONE}" != "true" ]]; then
+    if [[ "${OPENCODE_ROUND_TIME_BUDGET_EXHAUSTED}" != "true" && "${OPENCODE_ROUND_RATE_LIMITED}" != "true" && "${OPENCODE_ROUND_INPUT_CANCELLED}" != "true" && "${OPENCODE_ROUND_ENVIRONMENT}" != "true" && "${OPENCODE_ROUND_QUOTA_EXHAUSTED}" != "true" && "${OPENCODE_ROUND_MODEL_GONE}" != "true" && "${OPENCODE_ROUND_STUCK_LOOP}" != "true" && "${OPENCODE_ROUND_COMMITTED_STOP}" != "true" ]]; then
       OPENCODE_ROUND_SIGNAL_KILLED="true"
       echo "opencode was terminated by a signal; stopping this model." >&2
     fi

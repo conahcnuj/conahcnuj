@@ -64,6 +64,12 @@
 #   CONAHCNUJ_RATE_LIMIT_WATCH_SECONDS  poll interval of the rate-limit
 #                            watchdog that stops a round when the provider
 #                            reports a rate limit (default: 1 s)
+#   CONAHCNUJ_LOOP_REPEAT_LIMIT  consecutive identical tool calls that stop a
+#                            round stuck in a no-progress loop (default: 6;
+#                            0 disables)
+#   CONAHCNUJ_COMMIT_GRACE_SECONDS  seconds after the agent's commit lands
+#                            before stopping a session that did not end on
+#                            its own (default: 5; negative disables)
 #
 # Polling honours GitHub rate limits: API retries wait on Retry-After /
 # X-RateLimit-Reset headers (lib/rate-limit.sh), and poll loops sleep with
@@ -1449,7 +1455,11 @@ implement() {
       # treated as incomplete, so it can hand off to the next model.
       if [[ "${committed}" == "true" ]]; then
         rm -f "${workdir}/.commit-msg"
-        echo "Model ${model} completed the work and committed it." >&2
+        if [[ "${OPENCODE_ROUND_COMMITTED_STOP}" == "true" ]]; then
+          echo "Model ${model} completed the work and committed it; it did not end its own session, so the round was stopped." >&2
+        else
+          echo "Model ${model} completed the work and committed it." >&2
+        fi
         OPENCODE_LAST_MODEL="${model}"
         return 0
       fi
@@ -1507,6 +1517,9 @@ implement() {
         elif [[ "${OPENCODE_ROUND_RATE_LIMITED}" == "true" ]]; then
           other_failed_providers="${other_failed_providers} ${provider}"
           echo "Model ${model} hit a rate limit; trying the next model without waiting for the retry." >&2
+        elif [[ "${OPENCODE_ROUND_STUCK_LOOP}" == "true" ]]; then
+          benign_failed_rounds=$((benign_failed_rounds + 1))
+          echo "Model ${model} got stuck repeating the same tool call with no progress; handing off to the next model." >&2
         elif [[ "${OPENCODE_ROUND_INPUT_CANCELLED}" == "true" ]]; then
           benign_failed_rounds=$((benign_failed_rounds + 1))
           echo "Model ${model} failed before completing the work: cancelled a request for input this run cannot answer; handing off to the next model." >&2
@@ -1616,7 +1629,7 @@ implement() {
     if [[ -n "${other_failed_providers}" ]]; then
       echo "Earlier rate-limit or unclassified failures on providers given up on above are part of those providers failing, not a driver defect." >&2
     elif [[ "${benign_failed_rounds}" -gt 0 ]]; then
-      echo "The other rounds failed only on benign model-level conditions (cancelled interactive input or models unavailable in this environment), which are not driver defects." >&2
+      echo "The other rounds failed only on benign model-level conditions (cancelled interactive input, models unavailable in this environment, or a repetitive no-progress loop), which are not driver defects." >&2
     fi
   fi
   return 1
