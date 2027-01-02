@@ -11,5 +11,6 @@ updates:
         patterns:
           - "docker/*"
         update-types:
+          - "major"
           - "minor"
           - "patch"
