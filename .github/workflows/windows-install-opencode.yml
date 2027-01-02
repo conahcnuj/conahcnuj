@@ -64,6 +64,13 @@ jobs:
             echo "opencode gh auth OK"
             exit 0
           fi
+          # A shared free-model service refusing with a usage-limit error is
+          # an external outage, not a plugin regression: treat it as
+          # inconclusive, mirroring e2e-opencode in ci.yml.
+          if grep -qi "free-limit\|Free usage limit\|FreeUsageLimit" "$out" 2>/dev/null; then
+            echo "opencode gh auth INCONCLUSIVE (free-model service rate-limited); treating as pass"
+            exit 0
+          fi
           # Treat a run that produced no events as an inconclusive service
           # problem rather than a plugin regression, mirroring e2e-opencode.
           if [ ! -s "$out" ]; then

@@ -132,4 +132,11 @@ echo "Running: opencode-websearch-config.sh"
 bash "${HERE}/opencode-websearch-config.sh"
 echo "PASS: opencode-websearch-config.sh"
 
+# Regression test for the PR #1137 CI failure: the Windows install workflow
+# must treat a shared free-model service's usage-limit refusal as inconclusive
+# rather than blocking the PR (mirroring e2e-opencode in ci.yml).
+echo "Running: windows-install-free-limit.sh"
+bash "${HERE}/windows-install-free-limit.sh"
+echo "PASS: windows-install-free-limit.sh"
+
 echo "All tests passed"
