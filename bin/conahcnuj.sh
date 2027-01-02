@@ -839,6 +839,16 @@ report_bug_on_exit() {
     run_log_cleanup
     return 0
   fi
+  # Every model round died on an environment/quota failure (provider
+  # unreachable, credentials rejected, or quota/billing exhausted). The run
+  # could not finish, but nothing points at a driver defect, so do not file a
+  # bug report (the log already carries the diagnosis and re-run advice).
+  if [[ "${ENVIRONMENT_DOWN}" == "1" ]]; then
+    echo "Environment/quota unavailable (exit ${code}); not filing a bug report." >&2
+    BUG_REPORTED="1"
+    run_log_cleanup
+    return 0
+  fi
   if [[ -z "${owner}" || -z "${repo}" ]]; then
     echo "WARNING: abnormal exit (${code}) but no owner/repo is known; skipping the bug report." >&2
     BUG_REPORTED="1"

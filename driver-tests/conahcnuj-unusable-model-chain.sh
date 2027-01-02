@@ -8,10 +8,10 @@
 # Round 1 and round 2 are benign model-level conditions; round 3 is a
 # provider-level quota failure. The driver must classify the geo-blocked model
 # as gone (remembering it in the missing-models list, not dropping the whole
-# provider), and must diagnose the environment instead of filing a "driver bug"
-# report when at least one environment/quota failure happened and every other
-# round was benign. Benign failures alone, without an environment/quota
-# failure, must still file a generic bug report (#1934's #1128 report).
+# provider), and must diagnose the environment/quota failure instead of filing a
+# "driver bug" report when at least one environment/quota failure happened and
+# every other round was benign. Benign failures alone, without an environment/
+# quota failure, must still file a generic bug report (#1934's #1128 report).
 #
 # No secrets, no network.
 set -euo pipefail
@@ -82,7 +82,8 @@ grep -qxF "opencode/geo-b" "${MISSING}" || { echo "FAIL: geo-blocked model was n
 grep -q "Model opencode/quota-c failed before completing the work: provider quota/billing exhausted" "${LOG1}" || { echo "FAIL: quota exhaustion not diagnosed"; exit 1; }
 grep -q "Skipping opencode/unreached-d: provider opencode already exhausted its quota/billing" "${LOG1}" || { echo "FAIL: rest of the exhausted provider was not skipped"; exit 1; }
 grep -q "every model round died on an environment error" "${LOG1}" || { echo "FAIL: no environment diagnosis in the log"; exit 1; }
-grep -q "Bug report issue #25 created" "${LOG1}" || { echo "FAIL: no bug report was filed"; exit 1; }
+grep -q "Environment/quota unavailable (exit 1); not filing a bug report" "${LOG1}" || { echo "FAIL: environment/quota chain was reported as a driver bug"; exit 1; }
+grep -q "Bug report issue #25 created" "${LOG1}" && { echo "FAIL: environment/quota chain filed a bug report"; exit 1; }
 
 printf '# known dead\n' > "${MISSING2}"
 LOG2="${ROOT}/run2.log"
