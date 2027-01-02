@@ -134,8 +134,16 @@ cannot answer: Web Search` で exit 1）します。これを防ぐため、
 > This run takes the issue (or the pull request being resumed) to the owner's
 > approval. Your part is the change in the working tree and the commit:
 > implement it, run the repository's own validation, and commit with `git vc`.
-> The driver names the branch, creates the pull request and the review request
-> once you are done.
+> When you are done, end your turn with a short final message and no tool calls;
+> that is what finishes the round and hands it back to the driver. The driver
+> names the branch, creates the pull request and the review request once you
+> are done.
+
+「ツール呼び出しを伴わない最終応答」を明示するのは、作業を終えたモデルが
+非対話セッションの終わらせ方を見失い、`true` などの no-op コマンドを繰り返して
+クォータを使い切るのを防ぐため（#1136。ループ検知で止めるのではなく、
+終了方法を指示で伝える）。グローバル `AGENTS.md` の「静かに終える」も同じ
+終了条件を指す。
 
 契約に足さない代わりに、決定論的に収集できる情報は **データとして** 別枠で
 同梱されます（`Collected context:` ブロック。指示ではなく材料を渡すので、

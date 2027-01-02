@@ -375,10 +375,13 @@ opencode_effort_variant() {
 # a long list of instructions (banned commands, warnings that a message is not a
 # deliverable) as the task itself and answered with a commit message and a pull
 # request title instead of writing code, so the paragraph states the division of
-# labour and stops there: telling the coding agent how to work gets in its way.
+# labour and otherwise keeps out of the way of how the coding agent works.
+# The one extra sentence says how a round ends (a final message without tool
+# calls), so a model that finished its work does not loop trying to stop the
+# non-interactive session (#1136): an instruction, not a loop detector.
 opencode_agent_contract() {
   cat <<'EOF'
-This run takes the issue (or the pull request being resumed) to the owner's approval. Your part is the change in the working tree and the commit: implement it, run the repository's own validation, and commit with `git vc`. The driver names the branch, creates the pull request and the review request once you are done.
+This run takes the issue (or the pull request being resumed) to the owner's approval. Your part is the change in the working tree and the commit: implement it, run the repository's own validation, and commit with `git vc`. When you are done, end your turn with a short final message and no tool calls; that is what finishes the round and hands it back to the driver. The driver names the branch, creates the pull request and the review request once you are done.
 EOF
 }
 

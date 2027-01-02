@@ -121,6 +121,7 @@ test_opencode_build_prompt() {
   [[ "${prompt}" == *"to the owner's approval"* ]] || { echo "FAIL: the prompt does not state what the run is for"; exit 1; }
   [[ "${prompt}" == *"Your part is the change in the working tree"* ]] || { echo "FAIL: the prompt does not name the working-tree change as the agent's part"; exit 1; }
   [[ "${prompt}" == *"The driver names the branch, creates the pull request and the review request"* ]] || { echo "FAIL: the prompt does not say the driver owns everything that needs GitHub"; exit 1; }
+  [[ "${prompt}" == *"end your turn with a short final message and no tool calls"* ]] || { echo "FAIL: the prompt does not say how to finish a round (#1136)"; exit 1; }
   [[ "${prompt}" == *"gh pr create"* ]] && { echo "FAIL: the prompt enumerates commands the agent must not run"; exit 1; }
   [[ "${prompt}" == *"counts as no work"* ]] && { echo "FAIL: the prompt lectures the agent about what it may not answer with"; exit 1; }
   echo "opencode_build_prompt passed"
