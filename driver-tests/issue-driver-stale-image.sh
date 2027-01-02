@@ -36,6 +36,7 @@ run_line="$(grep -n 'name: Run the conahcnuj driver' "${WF}" | head -1 | cut -d:
 
 # The cross-repo stage must place app.env in the installed driver's gh-app
 # tree, not in an image path.
+# shellcheck disable=SC2016 # literal workflow expression, not an expansion
 grep -Fq '${HOME}/.local/gh-app' "${WF}" \
   || { echo "FAIL: cross-repo app.env is not staged beside the installed driver"; exit 1; }
 

@@ -97,8 +97,11 @@ grep -qF 'install.ps1' <<<"${INSTALL}" \
 grep -qF '.local' <<<"${INSTALL}" \
   || fail "driver install step does not deploy under ~/.local"
 
+# Literal workflow expressions inside single quotes, not shell expansions.
+# shellcheck disable=SC2016
 grep -qF '${HOME}/.local/bin/conahcnuj' <<<"${STAGE}" \
   || fail "cross-repository run does not resolve the ~/.local driver"
+# shellcheck disable=SC2016
 grep -qF '${HOME}/.local/gh-app' <<<"${STAGE}" \
   || fail "cross-repository run does not stage app.env beside the ~/.local gh-app"
 grep -qF 'CONAHCNUJ_DRIVER_BIN' <<<"${STAGE}" \
