@@ -90,7 +90,7 @@ CI では行いません。
 | `number` | ○ | - | 駆動する issue / PR 番号 |
 | `repository` | - | 呼び出し側 | `owner/name` 形式の対象リポジトリ |
 | `environment` | - | `conahcnuj` | App の secrets を持つ environment 名 |
-| `container_image` | - | `ghcr.io/conahcnuj/conahcnuj:latest` | attempt ジョブを実行するコンテナイメージ。既定はこのリポジトリで配布している GHCR イメージ。別イメージを使う場合は opencode と conahcnuj ドライバ（`/opt/conahcnuj` 同梱、または `install.ps1` で配置）を含める |
+| `container_image` | - | `ghcr.io/conahcnuj/conahcnuj:latest` | attempt ジョブを実行するコンテナイメージ。既定はこのリポジトリで配布している GHCR イメージ。別イメージを使う場合は opencode を含める（ドライバは workflow が `job.workflow_sha` から用意する） |
 
 secret（`APP_ID` / `INSTALLATION_ID` / `PRIVATE_KEY`）は必須。同一
 organization / enterprise 内なら `secrets: inherit`、それ以外は名前付きで渡す。
@@ -111,13 +111,12 @@ jobs:
 
 振る舞い:
 
-- ドライバはコンテナイメージ（`ghcr.io/conahcnuj/conahcnuj:latest`、または
-  `container_image`）に `bin/` / `gh-app/` / `lib/` と opencode ごと同梱されて
-  いるため、呼び出し側にドライバの配置は不要。`container_image` で独自イメージを
-  使う場合も、`/opt/conahcnuj` に同梱するか、`install.ps1` の配置
-  （`<prefix>/bin/conahcnuj` と `gh-app` / `lib`）にしておけば、実行時に
-  `/opt/conahcnuj` を優先しつつ PATH 上や `~/.local/bin` のインストール済み
-  ドライバも見つけてその隣の `gh-app` に `app.env` を置く
+- コンテナイメージ（`ghcr.io/conahcnuj/conahcnuj:latest`、または
+  `container_image`）は opencode と実行時ツールを提供するが、ドライバは
+  イメージに同梱されたものを使わない。発行済みイメージ（特に `:latest`）は
+  main より遅れることがあり、古いドライバが環境/quota 失敗で誤ったバグ報告を
+  作っていた（#1150）。呼び出し側にドライバの配置は不要で、workflow が常に
+  `job.workflow_repository` の `job.workflow_sha` に固定したドライバソースを使う
 - 駆動対象の作業ツリーはドライバ起動前にジョブの global `safe.directory` へ
   登録する。`actions/checkout` の `safe.directory` は一時的な HOME に書かれて
   次のステップには残らないため、runner 所有のディレクトリを root コンテナで
@@ -126,10 +125,11 @@ jobs:
   で落ちる（#1053 / #1055 / #1063 / #1065）。workflow 側で先に信頼しておくことで、
   呼び出し側がピン留めしたドライバのバージョンに依らず起動できる
 - 駆動対象がドライバのリポジトリと異なる場合（他リポジトリからの呼び出し）は、
-  対象リポジトリをワーキングツリーのルートへ通常どおり checkout し、
-  コンテナイメージのドライバ（既定イメージの `/opt/conahcnuj/bin/conahcnuj.sh`、
-  または独自イメージで `install.ps1` により配置されたもの）を実行する
-  （`cd target` はしない）。するとブランチ作成・fetch・Verified コミットも、
+  対象リポジトリをワーキングツリーのルートへ通常どおり checkout し、ドライバ
+  ソース（`bin/` / `lib/` / `gh-app/` / `install.ps1`）も `job.workflow_sha` から
+  ワークツリーの外（`${{ runner.temp }}/driver`）へ checkout して `install.ps1`
+  で `~/.local` へ配備したものを実行する（`driver/` のソースツリーは作業ツリーに
+  入れない。`cd target` はしない）。するとブランチ作成・fetch・Verified コミットも、
   エージェントの編集も、ローカル実行と同じく対象リポジトリに対して行われる
 - バグ報告 issue は常にドライバのリポジトリ（`conahcnuj/conahcnuj`）へ作られるが、
   本文の「Issue/PR」行は実際に駆動した対象（`repository`）を指す（#306）
@@ -234,9 +234,9 @@ curl -fsSL https://raw.githubusercontent.com/conahcnuj/conahcnuj/main/.github/wo
 `job.workflow_repository` の `job.workflow_sha`（この workflow ファイル自身の
 immutable な commit SHA）に固定され、特権 run で呼び出し側が指定した ref の
 コードを実行しないためです（code scanning alert #43）。他リポジトリからの
-呼び出しでは、その SHA の workflow が指定するコンテナイメージに同梱された
-ドライバが使われます。ドライバの修正を受け取るには `@main` を使うか、
-pin を更新してください。
+呼び出しでも、ドライバソースはその SHA から checkout して `~/.local` へ配備され、
+イメージに同梱された古いドライバは使われません。ドライバの修正を受け取るには
+`@main` を使うか、pin を更新してください。
 
 `secrets: inherit` は caller と同じ organization / enterprise 内の reusable
 workflow でしか使えないため、テンプレートでは secret を**個別に**渡します

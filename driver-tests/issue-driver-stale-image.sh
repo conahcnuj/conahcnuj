@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# issue-driver.yml must fail with a clear error when a cross-repository run uses
-# a container image that does not contain /opt/conahcnuj/gh-app.
+# issue-driver.yml must not run the driver bundled in the container image.
 #
-# Cross-repo runs stage the App secrets into the image's gh-app dir and run the
-# image's driver. The reusable workflow is consumed from @main but the default
-# container image tag (:latest) can lag behind until it is published; writing
-# app.env into a missing directory then fails with a bare "No such file or
-# directory" that does not explain the mismatch (#1118). The staging step must
-# detect the missing dir and name the remedy (publish a current image, or set
-# container_image).
+# The published `:latest` image can lag behind main. A cross-repository run
+# used the image's driver, so an old driver kept running after the fix was on
+# main and filed bogus bug reports for environment/quota failures (#1150; see
+# also the stale-image diagnosis in #1118). Cross-repository runs check out the
+# driver source from `job.workflow_repository` at `job.workflow_sha` outside the
+# target work tree, install it to ~/.local with install.ps1, and run that.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,23 +15,28 @@ WF="${REPO}/.github/workflows/issue-driver.yml"
 
 [[ -f "${WF}" ]] || { echo "FAIL: missing ${WF}"; exit 1; }
 
-# The cross-repo branch must guard the image path before writing app.env.
-# shellcheck disable=SC2016 # matching literal shell text in the workflow
-grep -Fq 'if [[ ! -d "${ghapp}" ]]; then' "${WF}" \
-  || { echo "FAIL: issue-driver.yml does not guard a missing cross-repo gh-app dir"; exit 1; }
-grep -Fq 'The image is stale' "${WF}" \
-  || { echo "FAIL: missing stale-image diagnosis in issue-driver.yml"; exit 1; }
-grep -Fq 'container_image' "${WF}" \
-  || { echo "FAIL: stale-image diagnosis must mention the container_image override"; exit 1; }
+# The image-bundled driver path must be gone.
+if grep -qF '/opt/conahcnuj' "${WF}"; then
+  echo "FAIL: issue-driver.yml still runs the container image's bundled driver"
+  exit 1
+fi
 
-# The guard must sit after the cross-repo path is selected and before the
-# app.env write.
-guard_line="$(grep -n 'The image is stale' "${WF}" | head -1 | cut -d: -f1)"
-# shellcheck disable=SC2016 # matching literal shell text in the workflow
-write_line="$(grep -n 'cat > "${ghapp}/app.env" <<EOF' "${WF}" | head -1 | cut -d: -f1)"
-[[ -n "${guard_line}" ]] || { echo "FAIL: missing stale-image guard"; exit 1; }
-[[ -n "${write_line}" ]] || { echo "FAIL: missing app.env write"; exit 1; }
-(( guard_line < write_line )) \
-  || { echo "FAIL: stale-image guard must run before writing app.env"; exit 1; }
+# Cross-repo runs check out the driver source pinned to the workflow SHA and
+# deploy it with install.ps1 before staging app.env.
+driver_line="$(grep -n 'name: Check out the driver source' "${WF}" | head -1 | cut -d: -f1)"
+install_line="$(grep -n 'name: Install the driver' "${WF}" | head -1 | cut -d: -f1)"
+stage_line="$(grep -n 'name: Stage App private key and app.env' "${WF}" | head -1 | cut -d: -f1)"
+run_line="$(grep -n 'name: Run the conahcnuj driver' "${WF}" | head -1 | cut -d: -f1)"
+[[ -n "${driver_line}" ]] || { echo "FAIL: missing driver source checkout"; exit 1; }
+[[ -n "${install_line}" ]] || { echo "FAIL: missing driver install step"; exit 1; }
+[[ -n "${stage_line}" ]] || { echo "FAIL: missing app.env staging step"; exit 1; }
+[[ -n "${run_line}" ]] || { echo "FAIL: missing driver run step"; exit 1; }
+(( driver_line < install_line && install_line < stage_line && stage_line < run_line )) \
+  || { echo "FAIL: driver source -> install -> stage -> run order is broken"; exit 1; }
 
-echo "issue-driver stale-image guard test passed"
+# The cross-repo stage must place app.env in the installed driver's gh-app
+# tree, not in an image path.
+grep -Fq '${HOME}/.local/gh-app' "${WF}" \
+  || { echo "FAIL: cross-repo app.env is not staged beside the installed driver"; exit 1; }
+
+echo "issue-driver uses the workflow-pinned driver source instead of the image: passed"

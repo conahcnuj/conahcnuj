@@ -26,6 +26,7 @@ RUN apt-get update \
         gawk \
         git \
         grep \
+        libicu74 \
         openssl \
         sed \
         nodejs \
@@ -36,6 +37,16 @@ RUN apt-get update \
 
 # opencode, installed the same way CI does (free models need no API key).
 RUN curl -fsSL https://opencode.ai/install | bash
+
+# PowerShell so the workflow can deploy the workflow-pinned driver source
+# into ~/.local with install.ps1 (#1150).
+ARG POWERSHELL_VERSION=7.4.6
+RUN mkdir -p /opt/microsoft/powershell/7 \
+    && curl -fsSL "https://github.com/PowerShell/PowerShell/releases/download/v${POWERSHELL_VERSION}/powershell-${POWERSHELL_VERSION}-linux-x64.tar.gz" \
+      | tar -xz -C /opt/microsoft/powershell/7 \
+    && chmod +x /opt/microsoft/powershell/7/pwsh \
+    && ln -s /opt/microsoft/powershell/7/pwsh /usr/bin/pwsh \
+    && pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
 
 # The driver, its libraries and the gh-app scripts. Layout mirrors the repo so
 # the driver resolves ../lib and ../gh-app relative to /opt/conahcnuj/bin.
