@@ -116,4 +116,13 @@ echo "Running: conahcnuj-exhausted-provider-pool.sh"
 bash "${HERE}/conahcnuj-exhausted-provider-pool.sh"
 echo "PASS: conahcnuj-exhausted-provider-pool.sh"
 
+# Regression test for issue #1158: a model calling Web Search must not trip
+# opencode's non-interactive provider-selection form (which cancels the input
+# request and fails the whole round after real work is done). Rounds get
+# websearch.provider=random via child-scoped OPENCODE_CONFIG_CONTENT without
+# growing the agent's prompt.
+echo "Running: opencode-websearch-config.sh"
+bash "${HERE}/opencode-websearch-config.sh"
+echo "PASS: opencode-websearch-config.sh"
+
 echo "All tests passed"
