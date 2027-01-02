@@ -55,6 +55,13 @@ echo "Running: issue-driver-stale-image.sh"
 bash "${HERE}/issue-driver-stale-image.sh"
 echo "PASS: issue-driver-stale-image.sh"
 
+# Regression test for the bot recursion guard: the driver's own bug reports
+# are bot-authored issues and must not start another run; Bot reviews must not
+# either (except self-improvement findings issues).
+echo "Running: issue-driver-bot-review.sh"
+bash "${HERE}/issue-driver-bot-review.sh"
+echo "PASS: issue-driver-bot-review.sh"
+
 # Regression test for issue #1069: a reopened issue whose change already merged
 # must end cleanly instead of exhausting every model and filing a bug report.
 echo "Running: conahcnuj-already-resolved.sh"
