@@ -31,7 +31,9 @@
 #   4. on an abnormal exit (timeout, no model completed the work, unexpected
 #      errors) automatically files a bug report issue in the repository so a
 #      run the driver could not resolve is never silently lost. The report
-#      carries the tail of the run's console output as a detailed error log
+#      carries the tail of the run's console output as a detailed error log.
+#      A run in which every model round died on an environment/quota failure
+#      is not a driver defect, so it exits non-zero without filing a report.
 #
 # Usage: conahcnuj <issue-or-pr-number>
 #
