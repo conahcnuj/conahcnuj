@@ -31,7 +31,9 @@
 #   4. on an abnormal exit (timeout, no model completed the work, unexpected
 #      errors) automatically files a bug report issue in the repository so a
 #      run the driver could not resolve is never silently lost. The report
-#      carries the tail of the run's console output as a detailed error log
+#      carries the tail of the run's console output as a detailed error log.
+#      A run in which every model round died on an environment/quota failure
+#      is not a driver defect, so it exits non-zero without filing a report.
 #
 # Usage: conahcnuj <issue-or-pr-number>
 #
@@ -835,6 +837,16 @@ report_bug_on_exit() {
   # not a driver defect, so it must not file a bug report (issue #203).
   if [[ "${code}" == "130" || "${code}" == "143" ]]; then
     echo "Interrupted (exit ${code}); not filing a bug report." >&2
+    BUG_REPORTED="1"
+    run_log_cleanup
+    return 0
+  fi
+  # Every model round died on an environment/quota failure (provider
+  # unreachable, credentials rejected, or quota/billing exhausted). The run
+  # could not finish, but nothing points at a driver defect, so do not file a
+  # bug report (the log already carries the diagnosis and re-run advice).
+  if [[ "${ENVIRONMENT_DOWN}" == "1" ]]; then
+    echo "Environment/quota unavailable (exit ${code}); not filing a bug report." >&2
     BUG_REPORTED="1"
     run_log_cleanup
     return 0

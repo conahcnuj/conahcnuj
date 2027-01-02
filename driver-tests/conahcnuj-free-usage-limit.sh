@@ -75,9 +75,11 @@ grep -q "Skipping free/c: provider free already exhausted its quota/billing" "${
 grep -q "opencode: trying model free/b" "${LOG}" && { echo "FAIL: free/b ran despite the exhausted account"; exit 1; }
 grep -q "opencode: trying model free/c" "${LOG}" && { echo "FAIL: free/c ran despite the exhausted account"; exit 1; }
 grep -q "partial change from free/b" "${WORK}/conahcnuj.mock" && { echo "FAIL: free/b left a partial change"; exit 1; }
-# The run is reported as an exhausted environment, not a driver defect.
+# The run is reported as an exhausted environment, not a driver defect, and
+# no bug report is filed (quota exhaustion is not a driver bug).
 grep -q "every model round died on an environment error (provider unreachable, credentials rejected, or quota/billing exhausted" "${LOG}" || { echo "FAIL: no environment/quota diagnosis in the log"; exit 1; }
-grep -q "Bug report issue #25 created" "${LOG}" || { echo "FAIL: no bug report was filed"; exit 1; }
+grep -q "Environment/quota unavailable (exit 1); not filing a bug report" "${LOG}" || { echo "FAIL: quota-exhausted run filed or attempted a bug report"; exit 1; }
+grep -q "Bug report issue #25 created" "${LOG}" && { echo "FAIL: quota-exhausted run filed a bug report"; exit 1; }
 
 # ---------------------------------------------------------------------------
 # Unit: the free-tier message is quota-level (provider-wide) but still trips
