@@ -1314,6 +1314,7 @@ persist_missing_model() {
 implement() {
   local title="${1}" body="${2}" extra="${3:-}" workdir model previous_model="" run_failed run_timeout now wrote_message provider tree_changed model_retried head_before head_after committed round_status
   local dead_providers="" quota_providers="" failed_rounds=0 env_failed_rounds=0 quota_failed_rounds=0 benign_failed_rounds=0 ran_without_failure=0 message_only_rounds=0 clean_noop_rounds=0
+  local other_failed_providers="" other_provider unexplained_other_failure
   local model_list known_skipped=""
   local base_branch="${4:-}"
   local prompt_override="${5:-}"
@@ -1459,6 +1460,7 @@ implement() {
           dead_providers="${dead_providers} ${provider}"
           echo "Model ${model} failed before completing the work: environment error (provider unreachable or credentials rejected); giving up on provider ${provider} for the rest of this run." >&2
         elif [[ "${OPENCODE_ROUND_RATE_LIMITED}" == "true" ]]; then
+          other_failed_providers="${other_failed_providers} ${provider}"
           echo "Model ${model} hit a rate limit; trying the next model without waiting for the retry." >&2
         elif [[ "${OPENCODE_ROUND_INPUT_CANCELLED}" == "true" ]]; then
           benign_failed_rounds=$((benign_failed_rounds + 1))
@@ -1477,6 +1479,7 @@ implement() {
           echo "ERROR: opencode was terminated by a signal. Exiting." >&2
           exit 143
         else
+          other_failed_providers="${other_failed_providers} ${provider}"
           echo "Model ${model} failed before completing the work; handing off to the next model." >&2
         fi
         break
@@ -1544,14 +1547,30 @@ implement() {
   # A cancelled interactive request or a model that is gone in this region is
   # not a driver defect either, but on its own it does not explain a failed run
   # (#1128's chain: Web Search cancelled -> geo-blocked model -> free-tier quota
-  # exhausted). When at least one environment/quota failure happened and every
-  # other round was one of those benign model-level conditions, diagnose the
-  # environment instead of filing a driver bug report. Any unexplained failure
-  # still blames the driver.
-  if [[ "${failed_rounds}" -gt 0 && "$((env_failed_rounds + quota_failed_rounds))" -gt 0 && "$((env_failed_rounds + quota_failed_rounds + benign_failed_rounds))" -eq "${failed_rounds}" ]]; then
+  # exhausted). Earlier rate-limit or unclassified rounds on a provider that
+  # the run then gave up on for environment/quota exhaustion are part of that
+  # provider failing, not a driver defect either: in the #1144 run, big-pickle
+  # and crux-alpha failed early on provider opencode, deepseek then hit the
+  # account free usage limit, and every remaining model belonged to opencode
+  # and was skipped -- yet counting only env/quota/benign rounds blamed a
+  # driver bug. So when at least one environment/quota failure happened and
+  # every non-benign failed round was on a provider given up on for
+  # environment/quota reasons, diagnose the environment. Failures on a
+  # provider still usable for environment/quota reasons, or a run with no
+  # environment/quota failure at all, still blame the driver.
+  unexplained_other_failure="false"
+  for other_provider in ${other_failed_providers}; do
+    if [[ " ${dead_providers} " != *" ${other_provider} "* && " ${quota_providers} " != *" ${other_provider} "* ]]; then
+      unexplained_other_failure="true"
+      break
+    fi
+  done
+  if [[ "${failed_rounds}" -gt 0 && "$((env_failed_rounds + quota_failed_rounds))" -gt 0 && "${unexplained_other_failure}" == "false" ]]; then
     ENVIRONMENT_DOWN="1"
     echo "ERROR: every model round died on an environment error (provider unreachable, credentials rejected, or quota/billing exhausted; providers given up on:${dead_providers}${quota_providers}). Nothing the driver can do about that -- re-run it once its providers are usable again." >&2
-    if [[ "${benign_failed_rounds}" -gt 0 ]]; then
+    if [[ -n "${other_failed_providers}" ]]; then
+      echo "Earlier rate-limit or unclassified failures on providers given up on above are part of those providers failing, not a driver defect." >&2
+    elif [[ "${benign_failed_rounds}" -gt 0 ]]; then
       echo "The other rounds failed only on benign model-level conditions (cancelled interactive input or models unavailable in this environment), which are not driver defects." >&2
     fi
   fi
