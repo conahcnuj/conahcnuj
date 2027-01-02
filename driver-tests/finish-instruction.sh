@@ -44,6 +44,12 @@ for doc in "${REPO}/AGENTS.md" "${REPO}/opencode/AGENTS.md"; do
   grep -q "正常終了時には何も出力しない" "${doc}" && { echo "FAIL: ${doc} still says to output nothing on success"; exit 1; }
   grep -q "ツール呼び出しを伴わない.*最終応答" "${doc}" || { echo "FAIL: ${doc} does not explain how an --auto session ends"; exit 1; }
 done
+# The repo's rule about keeping the contract short must allow the finishing
+# sentence so a later cleanup does not remove the #1136 instruction as "extra".
+grep -q 'opencode_agent_contract.*ツール呼び出しを伴わない短い最終応答' "${REPO}/AGENTS.md" || {
+  echo "FAIL: AGENTS.md does not allow the finishing instruction in the contract"
+  exit 1
+}
 
 # The fix is the instruction, not a detector/watchdog in the driver.
 for file in "${REPO}/bin/conahcnuj.sh" "${REPO}/lib/opencode.sh"; do

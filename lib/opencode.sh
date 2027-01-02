@@ -375,7 +375,7 @@ opencode_effort_variant() {
 # a long list of instructions (banned commands, warnings that a message is not a
 # deliverable) as the task itself and answered with a commit message and a pull
 # request title instead of writing code, so the paragraph states the division of
-# labour and stops there: telling the coding agent how to work gets in its way.
+# labour and otherwise keeps out of the way of how the coding agent works.
 # The one extra sentence says how a round ends (a final message without tool
 # calls), so a model that finished its work does not loop trying to stop the
 # non-interactive session (#1136): an instruction, not a loop detector.
