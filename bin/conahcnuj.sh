@@ -934,6 +934,21 @@ clear_merge_state() {
   git reset --hard HEAD >/dev/null 2>&1 || true
 }
 
+# Remove a leftover root TODO.jsonl that blocks a branch switch. TODO.jsonl is
+# driver-managed per-issue WIP (it must never reach main) and a stale untracked
+# copy left by an interrupted / different run can make the checkout refuse with
+# "untracked working tree files would be overwritten by checkout: TODO.jsonl".
+# The target branch's own TODO.jsonl is the authoritative one and is restored by
+# the checkout, so discarding the local blocker is safe; other files are never
+# touched. A tracked TODO.jsonl is not removed here.
+clear_todo_blocker() {
+  [[ -e "TODO.jsonl" || -L "TODO.jsonl" ]] || return 0
+  if git ls-files --error-unmatch -- TODO.jsonl >/dev/null 2>&1; then
+    return 0
+  fi
+  rm -f -- "TODO.jsonl" 2>/dev/null || true
+}
+
 # Fetch <branch> from origin and check out its head. A failed fetch stops the
 # run instead of falling back to whatever origin/<branch> happens to hold: such
 # a checkout "succeeds" at a stale commit, the driver then reads the branch as
@@ -942,7 +957,7 @@ clear_merge_state() {
 # the real branch head. A lost branch head is far more expensive than a stopped
 # run (the stopped run files a bug report, issue #115).
 checkout_branch_head() {
-  local branch="${1}"
+  local branch="${1}" out rc
   # An empty branch name makes `git fetch origin ""` silently fetch HEAD and
   # `git checkout -B "" "origin/"` die with "not a commit" (exit 128). Refuse
   # it here so a failed PR-state lookup can never reach git as an empty head.
@@ -958,7 +973,18 @@ checkout_branch_head() {
     return 1
   fi
   clear_merge_state
-  git checkout -B "${branch}" "origin/${branch}" 1>&2
+  out="$(git checkout -B "${branch}" "origin/${branch}" 2>&1)" && { printf '%s
+' "${out}" >&2; return 0; }
+  rc=$?
+  if printf '%s' "${out}" | grep -q "TODO.jsonl"; then
+    echo "WARNING: removing a leftover TODO.jsonl that blocks checkout of ${branch}." >&2
+    clear_todo_blocker
+    git checkout -B "${branch}" "origin/${branch}" 1>&2
+    return 0
+  fi
+  printf '%s
+' "${out}" >&2
+  return "${rc}"
 }
 
 # Fetch a just-created feature branch, tolerating the short window between the
@@ -1009,7 +1035,14 @@ checkout_new_branch_from_base() {
     return 1
   fi
   clear_merge_state
-  git checkout -B "${branch}" "${base}" 1>&2
+  # Proactively drop a leftover TODO.jsonl; a stale copy can block the switch
+  # or linger into a fresh branch (it never belongs on a new branch's base).
+  clear_todo_blocker
+  if ! git checkout -B "${branch}" "${base}" 1>&2; then
+    echo "WARNING: removing a leftover TODO.jsonl that blocks checkout of ${branch}." >&2
+    clear_todo_blocker
+    git checkout -B "${branch}" "${base}" 1>&2
+  fi
 }
 
 # Create (or reuse) the feature branch off the default branch and check it out.
