@@ -115,6 +115,18 @@ provider の rate limit（`Rate limit exceeded. Please try again later.`）で�
 quota/billing 枯渇だけで全ラウンドが潰えた場合は、ドライバのバグではなく環境側の
 失敗としてバグ報告に記録します（#276）。
 
+非対話の `opencode run` で `websearch` ツールを呼ぶと、検索プロバイダ未選択の
+環境では opencode が「Web Search」プロバイダ選択フォームを開きます。`--auto` は
+権限確認しか自動承認しないため、そのフォームはキャンセルされ、モデルが最終回答を
+書き終えていてもセッション全体が失敗（`Cancelled a request for input this run
+cannot answer: Web Search` で exit 1）します。これを防ぐため、
+ドライバは v2（1.x/2.x）の各ラウンドへ子プロセス限定の環境変数
+`OPENCODE_CONFIG_CONTENT` で `{"websearch":{"provider":"random"}}` を渡します
+（既存の `OPENCODE_CONFIG_CONTENT` の他キーとグローバル／プロジェクトの設定ファイルは
+保持し、環境変数で明示された `websearch` 指定だけは尊重します。プロンプトへの
+指示追加ではありません）。これで検索プロバイダ選択フォームは開かず、検索が実行される
+か、失敗しても通常のツールエラーとしてモデルに返るだけになります（#1158）。
+
 ## エージェントとの契約
 
 全ラウンド共通で、コーディングエージェントには次の一段落だけが伝えられます:

@@ -39,6 +39,7 @@ conahcnuj が読む環境変数の全量です。値の意味や設定ファイ�
 | `CONAHCNUJ_MAX_EFFORT` | 未設定 | 非空で max effort モード（opencode にモデル ID へ `#max` を付けて渡す (provider/model#max)）。`--max-effort` フラグでも有効 |
 | `CONAHCNUJ_EFFORT` | 未設定 | `max` で max effort モードを有効にする（issue-driver の `effort` 入力から設定） |
 | `CONAHCNUJ_OPENCODE_LOG_LEVEL` | `warn` | opencode の `--log-level` |
+| `OPENCODE_CONFIG_CONTENT` | 未設定（子プロセスには `{"websearch":{"provider":"random"}}` をマージして渡す） | opencode への追加設定（インライン JSON）。v2（1.x/2.x）の各ラウンドでは子プロセスの環境だけに `websearch.provider="random"` をマージする（既存の他キーと明示された `websearch` 指定は保持。非対話 run で Web Search のプロバイダ選択フォームが開いてセッションが失敗するのを防ぐ。#1158）。ドライバ自身の環境変数や設定ファイルは書き換えない |
 | `CONAHCNUJ_OWN_WORKFLOWS` | `Issue auto-drive,Owner-approved auto-merge` | 制約チェックから除外する自 workflow 名（カンマ区切り、空で無効）。issue driver の job 名（`Attempt to resolve issue`）と auto-merge の job 名（`enable`）も除外し、reusable workflow として他リポジトリから実行され workflow 名が呼び出し側になる場合も待たない |
 | `CONAHCNUJ_CONTEXT_FILES` | 空（同梱しない） | 最初のプロンプトへ同梱する作業ツリーファイル（スペース区切り）。既定では同梱せず、`README.md AGENTS.md` など必要なファイルを明示したときだけ送る |
 | `CONAHCNUJ_SETUP_GIT_VERBOSE` | `0` | `1` で `setup-git.sh` が設定内容の一覧を表示する（既定は何も出力しない） |

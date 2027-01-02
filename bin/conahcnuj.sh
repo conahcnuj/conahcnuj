@@ -31,7 +31,9 @@
 #   4. on an abnormal exit (timeout, no model completed the work, unexpected
 #      errors) automatically files a bug report issue in the repository so a
 #      run the driver could not resolve is never silently lost. The report
-#      carries the tail of the run's console output as a detailed error log
+#      carries the tail of the run's console output as a detailed error log.
+#      A run in which every model round died on an environment/quota failure
+#      is not a driver defect, so it exits non-zero without filing a report.
 #
 # Usage: conahcnuj <issue-or-pr-number>
 #
@@ -458,12 +460,23 @@ todo_present() {
   return 0
 }
 
+# Default-branch tip OID resolved for this run (set by start_issue / resume_pr).
+# Used as a fallback when callers know only the base branch name: a stale local
+# origin/<base> ref makes the diff look like the branch carries real changes
+# (the base's own newer commits appear as "missing" from HEAD), which falsely
+# trips the "branch already has commits" / "produced no complete work" paths
+# (#1130).
+DEFAULT_BRANCH_OID=""
+
 # Resolve the base ref to compare the feature branch against. Shared by the
 # commit-count helpers below so the empty-initial-commit guard and the
 # skip-implement check agree on which base to use.
 _branch_base_ref() {
   local default_oid="${1}" default_branch="${2}" ref
   ref="${default_oid}"
+  if [[ -z "${ref}" && -n "${DEFAULT_BRANCH_OID:-}" ]]; then
+    ref="${DEFAULT_BRANCH_OID}"
+  fi
   if [[ -z "${ref}" ]] || ! git rev-parse --verify -q "${ref}^{commit}" >/dev/null 2>&1; then
     ref="${default_branch}"
     if [[ -n "${ref}" ]] && git rev-parse --verify -q "origin/${default_branch}" >/dev/null 2>&1; then
@@ -834,6 +847,16 @@ report_bug_on_exit() {
     run_log_cleanup
     return 0
   fi
+  # Every model round died on an environment/quota failure (provider
+  # unreachable, credentials rejected, or quota/billing exhausted). The run
+  # could not finish, but nothing points at a driver defect, so do not file a
+  # bug report (the log already carries the diagnosis and re-run advice).
+  if [[ "${ENVIRONMENT_DOWN}" == "1" ]]; then
+    echo "Environment/quota unavailable (exit ${code}); not filing a bug report." >&2
+    BUG_REPORTED="1"
+    run_log_cleanup
+    return 0
+  fi
   if [[ -z "${owner}" || -z "${repo}" ]]; then
     echo "WARNING: abnormal exit (${code}) but no owner/repo is known; skipping the bug report." >&2
     BUG_REPORTED="1"
@@ -917,6 +940,21 @@ clear_merge_state() {
   git reset --hard HEAD >/dev/null 2>&1 || true
 }
 
+# Remove a leftover root TODO.jsonl that blocks a branch switch. TODO.jsonl is
+# driver-managed per-issue WIP (it must never reach main) and a stale untracked
+# copy left by an interrupted / different run can make the checkout refuse with
+# "untracked working tree files would be overwritten by checkout: TODO.jsonl".
+# The target branch's own TODO.jsonl is the authoritative one and is restored by
+# the checkout, so discarding the local blocker is safe; other files are never
+# touched. A tracked TODO.jsonl is not removed here.
+clear_todo_blocker() {
+  [[ -e "TODO.jsonl" || -L "TODO.jsonl" ]] || return 0
+  if git ls-files --error-unmatch -- TODO.jsonl >/dev/null 2>&1; then
+    return 0
+  fi
+  rm -f -- "TODO.jsonl" 2>/dev/null || true
+}
+
 # Fetch <branch> from origin and check out its head. A failed fetch stops the
 # run instead of falling back to whatever origin/<branch> happens to hold: such
 # a checkout "succeeds" at a stale commit, the driver then reads the branch as
@@ -925,7 +963,7 @@ clear_merge_state() {
 # the real branch head. A lost branch head is far more expensive than a stopped
 # run (the stopped run files a bug report, issue #115).
 checkout_branch_head() {
-  local branch="${1}"
+  local branch="${1}" out rc
   # An empty branch name makes `git fetch origin ""` silently fetch HEAD and
   # `git checkout -B "" "origin/"` die with "not a commit" (exit 128). Refuse
   # it here so a failed PR-state lookup can never reach git as an empty head.
@@ -941,7 +979,18 @@ checkout_branch_head() {
     return 1
   fi
   clear_merge_state
-  git checkout -B "${branch}" "origin/${branch}" 1>&2
+  out="$(git checkout -B "${branch}" "origin/${branch}" 2>&1)" && { printf '%s
+' "${out}" >&2; return 0; }
+  rc=$?
+  if printf '%s' "${out}" | grep -q "TODO.jsonl"; then
+    echo "WARNING: removing a leftover TODO.jsonl that blocks checkout of ${branch}." >&2
+    clear_todo_blocker
+    git checkout -B "${branch}" "origin/${branch}" 1>&2
+    return 0
+  fi
+  printf '%s
+' "${out}" >&2
+  return "${rc}"
 }
 
 # Fetch a just-created feature branch, tolerating the short window between the
@@ -992,7 +1041,14 @@ checkout_new_branch_from_base() {
     return 1
   fi
   clear_merge_state
-  git checkout -B "${branch}" "${base}" 1>&2
+  # Proactively drop a leftover TODO.jsonl; a stale copy can block the switch
+  # or linger into a fresh branch (it never belongs on a new branch's base).
+  clear_todo_blocker
+  if ! git checkout -B "${branch}" "${base}" 1>&2; then
+    echo "WARNING: removing a leftover TODO.jsonl that blocks checkout of ${branch}." >&2
+    clear_todo_blocker
+    git checkout -B "${branch}" "${base}" 1>&2
+  fi
 }
 
 # Create (or reuse) the feature branch off the default branch and check it out.
@@ -1309,6 +1365,7 @@ persist_missing_model() {
 implement() {
   local title="${1}" body="${2}" extra="${3:-}" workdir model previous_model="" run_failed run_timeout now wrote_message provider tree_changed model_retried head_before head_after committed round_status
   local dead_providers="" quota_providers="" failed_rounds=0 env_failed_rounds=0 quota_failed_rounds=0 benign_failed_rounds=0 ran_without_failure=0 message_only_rounds=0 clean_noop_rounds=0
+  local other_failed_providers="" other_provider unexplained_other_failure
   local model_list known_skipped=""
   local base_branch="${4:-}"
   local prompt_override="${5:-}"
@@ -1458,6 +1515,7 @@ implement() {
           dead_providers="${dead_providers} ${provider}"
           echo "Model ${model} failed before completing the work: environment error (provider unreachable or credentials rejected); giving up on provider ${provider} for the rest of this run." >&2
         elif [[ "${OPENCODE_ROUND_RATE_LIMITED}" == "true" ]]; then
+          other_failed_providers="${other_failed_providers} ${provider}"
           echo "Model ${model} hit a rate limit; trying the next model without waiting for the retry." >&2
         elif [[ "${OPENCODE_ROUND_STUCK_LOOP}" == "true" ]]; then
           benign_failed_rounds=$((benign_failed_rounds + 1))
@@ -1479,6 +1537,7 @@ implement() {
           echo "ERROR: opencode was terminated by a signal. Exiting." >&2
           exit 143
         else
+          other_failed_providers="${other_failed_providers} ${provider}"
           echo "Model ${model} failed before completing the work; handing off to the next model." >&2
         fi
         break
@@ -1489,7 +1548,13 @@ implement() {
           echo "Model ${model} left the working tree unchanged and only wrote .commit-msg; handing off to the next model." >&2
           break
         elif [[ "${tree_changed}" == "false" ]]; then
-          if ! branch_has_commits "" "${base_branch}"; then
+          # Decide "nothing to change" from the real diff against the live base
+          # OID, not from branch_has_commits: a stale local origin/<base> ref
+          # (or an initial TODO.jsonl-only commit counted as implementation)
+          # makes the branch look implemented when it carries no code change,
+          # turning a clean no-op round into "produced no complete work" and a
+          # bogus exit 1 / bug report (#1130).
+          if ! branch_has_real_diff "" "${base_branch}"; then
             # Clean tree, no commit, no .commit-msg, and no implementation on
             # the branch: the model deliberately made no code change. Give it
             # one confirmation pass, then hand off to the next model (and let
@@ -1540,14 +1605,30 @@ implement() {
   # A cancelled interactive request or a model that is gone in this region is
   # not a driver defect either, but on its own it does not explain a failed run
   # (#1128's chain: Web Search cancelled -> geo-blocked model -> free-tier quota
-  # exhausted). When at least one environment/quota failure happened and every
-  # other round was one of those benign model-level conditions, diagnose the
-  # environment instead of filing a driver bug report. Any unexplained failure
-  # still blames the driver.
-  if [[ "${failed_rounds}" -gt 0 && "$((env_failed_rounds + quota_failed_rounds))" -gt 0 && "$((env_failed_rounds + quota_failed_rounds + benign_failed_rounds))" -eq "${failed_rounds}" ]]; then
+  # exhausted). Earlier rate-limit or unclassified rounds on a provider that
+  # the run then gave up on for environment/quota exhaustion are part of that
+  # provider failing, not a driver defect either: in the #1144 run, big-pickle
+  # and crux-alpha failed early on provider opencode, deepseek then hit the
+  # account free usage limit, and every remaining model belonged to opencode
+  # and was skipped -- yet counting only env/quota/benign rounds blamed a
+  # driver bug. So when at least one environment/quota failure happened and
+  # every non-benign failed round was on a provider given up on for
+  # environment/quota reasons, diagnose the environment. Failures on a
+  # provider still usable for environment/quota reasons, or a run with no
+  # environment/quota failure at all, still blame the driver.
+  unexplained_other_failure="false"
+  for other_provider in ${other_failed_providers}; do
+    if [[ " ${dead_providers} " != *" ${other_provider} "* && " ${quota_providers} " != *" ${other_provider} "* ]]; then
+      unexplained_other_failure="true"
+      break
+    fi
+  done
+  if [[ "${failed_rounds}" -gt 0 && "$((env_failed_rounds + quota_failed_rounds))" -gt 0 && "${unexplained_other_failure}" == "false" ]]; then
     ENVIRONMENT_DOWN="1"
     echo "ERROR: every model round died on an environment error (provider unreachable, credentials rejected, or quota/billing exhausted; providers given up on:${dead_providers}${quota_providers}). Nothing the driver can do about that -- re-run it once its providers are usable again." >&2
-    if [[ "${benign_failed_rounds}" -gt 0 ]]; then
+    if [[ -n "${other_failed_providers}" ]]; then
+      echo "Earlier rate-limit or unclassified failures on providers given up on above are part of those providers failing, not a driver defect." >&2
+    elif [[ "${benign_failed_rounds}" -gt 0 ]]; then
       echo "The other rounds failed only on benign model-level conditions (cancelled interactive input, models unavailable in this environment, or a repetitive no-progress loop), which are not driver defects." >&2
     fi
   fi
@@ -2523,6 +2604,9 @@ start_issue() {
   repo_info="$(gh_api_get_repo "${owner}" "${repo}")"
   default_branch="$(printf '%s' "${repo_info}" | cut -d'|' -f1)"
   default_oid="$(printf '%s' "${repo_info}" | cut -d'|' -f2)"
+  # Remember the live default-branch OID for helpers called with only a branch
+  # name (implement / drive), so they compare against the same base as this run.
+  DEFAULT_BRANCH_OID="${default_oid}"
   echo "Default branch: ${default_branch} (${default_oid:0:7})" >&2
 
   # A reopened issue is not necessarily new work. GitHub keeps the pull request
@@ -2694,6 +2778,12 @@ resume_pr() {
   fi
 
   ensure_pr_branch_head "${owner}" "${repo}" "${head}"
+  # Remember the base branch's checked-out tip for the same base-ref helpers as
+  # start_issue: implement()/drive() call them with only the branch name.
+  DEFAULT_BRANCH_OID=""
+  if [[ -n "${base}" ]]; then
+    DEFAULT_BRANCH_OID="$(git rev-parse --verify -q "origin/${base}^{commit}" 2>/dev/null || true)"
+  fi
   # The PR's still-open review threads are gathered here, once, instead of
   # waiting for the review phase to hand them over mid-run.
   COLLECTED_CONTEXT="$(collect_initial_context "${owner}" "${repo}" "${pr}")"

@@ -272,6 +272,84 @@ opencode_run_args() {
   fi
 }
 
+# Build the OPENCODE_CONFIG_CONTENT value that keeps a non-interactive round
+# from dying on opencode's "Web Search" provider-selection form (#1158, the
+# first link of the #1128 chain).
+#
+# In non-interactive `opencode run`, --auto auto-approves permission requests,
+# but a `form.created` event whose metadata.kind is not "question" is cancelled
+# AND recorded as a session failure ("Cancelled a request for input this run
+# cannot answer: <title>"), which makes opencode exit 1 after the prompt loop.
+# The websearch tool opens such a form (metadata.kind "websearch.provider",
+# title "Web Search") whenever no default search provider is selected -- which
+# is every fresh CI container, where no "websearch:provider" KV entry exists.
+# Config `websearch: {provider: "random"}` pre-selects provider rotation in
+# memory (no KV write, no form): a search either runs on an available provider
+# or comes back to the model as an ordinary tool error, never aborting the
+# session. OPENCODE_CONFIG_CONTENT merges after global and project config, so
+# it also overrides a repo's or image's `websearch: false` or unset selection.
+#
+# Existing OPENCODE_CONFIG_CONTENT from the caller is preserved: an explicit
+# "websearch" key already there wins, other keys are kept intact. Reads
+# $OPENCODE_CONFIG_CONTENT without modifying it in the calling shell.
+opencode_websearch_config_content() {
+  local existing="${OPENCODE_CONFIG_CONTENT:-}"
+  if [[ -z "${existing//[[:space:]]/}" ]]; then
+    printf '{"websearch":{"provider":"random"}}\n'
+    return 0
+  fi
+  if command -v node >/dev/null 2>&1; then
+    local merged
+    merged="$(printf '%s' "${existing}" | node -e '
+      let s = "";
+      process.stdin.on("data", c => s += c);
+      process.stdin.on("end", () => {
+        try {
+          const obj = JSON.parse(s);
+          if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+            if (!Object.prototype.hasOwnProperty.call(obj, "websearch")) {
+              obj.websearch = { provider: "random" };
+            }
+            process.stdout.write(JSON.stringify(obj));
+            return;
+          }
+        } catch (e) {}
+        process.exit(2);
+      });
+    ' 2>/dev/null || true)"
+    if [[ -n "${merged}" ]]; then
+      printf '%s\n' "${merged}"
+      return 0
+    fi
+  fi
+  opencode_websearch_config_fallback "${existing}"
+}
+
+# Pure-shell fallback when node is absent or the caller's value is JSONC (with
+# comments / trailing commas) that JSON.parse cannot read: keep an explicit
+# "websearch" key as-is, otherwise insert ours right after the opening brace
+# (valid JSONC too, since it does not touch comments or trailing commas).
+# Args: existing_content.
+opencode_websearch_config_fallback() {
+  local existing="${1}"
+  if printf '%s' "${existing}" | grep -Eq '"websearch"[[:space:]]*:'; then
+    printf '%s\n' "${existing}"
+    return 0
+  fi
+  local trimmed="${existing#"${existing%%[![:space:]]*}"}"
+  if [[ "${trimmed}" == \{* ]]; then
+    local rest="${trimmed#\{}" rest_trimmed
+    rest_trimmed="${rest#"${rest%%[![:space:]]*}"}"
+    if [[ "${rest_trimmed}" == \}* ]]; then
+      printf '{"websearch":{"provider":"random"}%s\n' "${rest_trimmed}"
+    else
+      printf '{"websearch":{"provider":"random"},%s\n' "${rest}"
+    fi
+    return 0
+  fi
+  printf '%s\n' "${existing}"
+}
+
 # List available models, one per line. Test mode: $MOCK_OPENCODE_MODELS.
 opencode_get_models() {
   if [[ "${OPENCODE_TEST_MODE:-0}" == "1" ]]; then
@@ -896,6 +974,14 @@ opencode_run() {
   opencode_run_args "${model}" "${session_id:-}" "${_effort_variant}" "${version}"
   args=("${OPENCODE_RUN_ARGS[@]}")
   status=0
+  # Scope OPENCODE_CONFIG_CONTENT to the opencode child (via env) so the
+  # caller's environment and on-disk config files are left untouched. v2 (1.x
+  # and 2.x) only: 0.x ("v1") has neither this config schema nor the
+  # websearch.provider form (1.x ignores the key, 2.x merges it last).
+  local -a oc_env=()
+  if [[ "${version}" == "v2" ]]; then
+    oc_env=(env "OPENCODE_CONFIG_CONTENT=$(opencode_websearch_config_content)")
+  fi
   # tee keeps the raw stream for the session id, the renderer prints the log to
   # stderr as the run proceeds (the header's SHA / diff only mean anything
   # live, and stderr is what the driver captures into its bug-report log).
@@ -947,7 +1033,7 @@ opencode_run() {
   fi
   committed_ticks=0
   if mkfifo "${out_fifo}" "${err_fifo}" 2>/dev/null; then
-    "${executable[@]}" "${args[@]}" < "${prompt_file}" >"${out_fifo}" 2>"${err_fifo}" &
+    "${oc_env[@]}" "${executable[@]}" "${args[@]}" < "${prompt_file}" >"${out_fifo}" 2>"${err_fifo}" &
     local opencode_pid=$!
     ( tee "${output_file}" <"${out_fifo}" | "${render[@]}" >&2 ) &
     consumer_pid=$!
@@ -999,7 +1085,7 @@ opencode_run() {
     wait "${consumer_pid}" "${err_pid}" 2>/dev/null || true
     rm -f "${out_fifo}" "${err_fifo}"
   else
-    "${executable[@]}" "${args[@]}" < "${prompt_file}" | tee "${output_file}" | "${render[@]}" >&2 || status="${PIPESTATUS[0]}"
+    "${oc_env[@]}" "${executable[@]}" "${args[@]}" < "${prompt_file}" | tee "${output_file}" | "${render[@]}" >&2 || status="${PIPESTATUS[0]}"
   fi
 
   # Only a failed round is classified: a round that ended fine may still carry

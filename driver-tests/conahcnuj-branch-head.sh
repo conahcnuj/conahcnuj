@@ -169,3 +169,64 @@ out="$(
 [[ "${out}" == "${STALE_BRANCH}" ]] || { echo "FAIL: ensure_issue_branch did not return the branch name: ${out}" >&2; exit 1; }
 [[ "$(git -C "${WORK}" rev-parse HEAD)" == "${BASE_HEAD}" ]] || { echo "FAIL: the stale branch was not restarted from the base" >&2; exit 1; }
 [[ "$(git -C "${WORK}" branch --show-current)" == "${STALE_BRANCH}" ]] || { echo "FAIL: wrong current branch after the stale-ref fallback" >&2; exit 1; }
+
+# 7. A leftover untracked TODO.jsonl in the worktree must not block resuming a
+#    PR/branch head. TODO.jsonl is driver-managed WIP (never reaches main); the
+#    interrupted previous run left it behind, and the target branch may carry its
+#    own copy. The checkout should succeed and the target branch's TODO.jsonl
+#    (or absence of it) must win - the stale local copy must not survive.
+git -C "${WORK}" remote set-url origin "${REMOTE}"
+git -C "${WORK}" fetch -q origin main
+# Build a branch that carries a TODO.jsonl, then return to main leaving a stale
+# untracked TODO.jsonl behind (the exact situation from the reported run).
+BLOCK_BRANCH="conahcnuj/115-resume-with-leftover-todo"
+git -C "${WORK}" checkout -q -B "${BLOCK_BRANCH}" origin/main
+printf '{"task":"real task on branch"}\n' > "${WORK}/TODO.jsonl"
+git -C "${WORK}" add TODO.jsonl
+git -C "${WORK}" commit -qm "add todo on branch"
+git -C "${WORK}" push -q origin "HEAD:refs/heads/${BLOCK_BRANCH}"
+BRANCH_TODO="$(cat "${WORK}/TODO.jsonl")"
+git -C "${WORK}" checkout -q origin/main
+printf '{"task":"stale leftover from another run"}\n' > "${WORK}/TODO.jsonl"
+[[ -f "${WORK}/TODO.jsonl" ]] || { echo "FAIL: fixture did not create leftover TODO.jsonl" >&2; exit 1; }
+rc=0
+(
+  cd "${WORK}"
+  checkout_branch_head "${BLOCK_BRANCH}"
+) >"${ROOT}/todo-block.log" 2>&1 || rc=$?
+[[ ${rc} -eq 0 ]] || { echo "FAIL: leftover TODO.jsonl blocked checkout_branch_head (rc=${rc})" >&2; cat "${ROOT}/todo-block.log" >&2; exit 1; }
+[[ "$(git -C "${WORK}" branch --show-current)" == "${BLOCK_BRANCH}" ]] || { echo "FAIL: wrong branch after TODO-blocked checkout recovery" >&2; exit 1; }
+[[ "$(cat "${WORK}/TODO.jsonl")" == "${BRANCH_TODO}" ]] || { echo "FAIL: target branch TODO.jsonl was not restored" >&2; exit 1; }
+grep -q "removing a leftover TODO.jsonl" "${ROOT}/todo-block.log" || { echo "FAIL: TODO.jsonl recovery was not logged" >&2; exit 1; }
+
+# 8. Same situation through the PR-resume path (ensure_pr_branch_head).
+git -C "${WORK}" checkout -q origin/main
+printf '{"task":"stale leftover from another run"}\n' > "${WORK}/TODO.jsonl"
+rc=0
+(
+  cd "${WORK}"
+  ensure_pr_branch_head "conahcnuj" "conahcnuj" "${BLOCK_BRANCH}"
+) >"${ROOT}/todo-block-pr.log" 2>&1 || rc=$?
+[[ ${rc} -eq 0 ]] || { echo "FAIL: leftover TODO.jsonl blocked ensure_pr_branch_head (rc=${rc})" >&2; cat "${ROOT}/todo-block-pr.log" >&2; exit 1; }
+[[ "$(git -C "${WORK}" branch --show-current)" == "${BLOCK_BRANCH}" ]] || { echo "FAIL: wrong branch after PR-resume TODO recovery" >&2; exit 1; }
+[[ "$(cat "${WORK}/TODO.jsonl")" == "${BRANCH_TODO}" ]] || { echo "FAIL: target branch TODO.jsonl was not restored on PR resume" >&2; exit 1; }
+
+# 9. A leftover untracked TODO.jsonl must not block the brand-new-branch
+#    fallback either (checkout_new_branch_from_base) when the target ref would
+#    overwrite it.
+NEW_TODO_BRANCH="conahcnuj/115-new-with-leftover-todo"
+git -C "${WORK}" checkout -q origin/main
+printf '{"task":"stale leftover"}\n' > "${WORK}/TODO.jsonl"
+CREATE_BRANCH_RC=0
+: > "${API_CALLS}"
+rc=0
+out="$(
+  cd "${WORK}"
+  ensure_issue_branch "conahcnuj" "conahcnuj" 115 "new with leftover todo" "main" "${BASE_HEAD}" "${NEW_TODO_BRANCH}" 2>"${ROOT}/new-todo.log"
+)" || rc=$?
+[[ ${rc} -eq 0 ]] || { echo "FAIL: leftover TODO.jsonl blocked new-branch checkout (rc=${rc})" >&2; cat "${ROOT}/new-todo.log" >&2; exit 1; }
+[[ "${out}" == "${NEW_TODO_BRANCH}" ]] || { echo "FAIL: wrong branch name on new-branch TODO recovery: ${out}" >&2; exit 1; }
+[[ "$(git -C "${WORK}" branch --show-current)" == "${NEW_TODO_BRANCH}" ]] || { echo "FAIL: wrong current branch after new-branch TODO recovery" >&2; exit 1; }
+
+echo "ok"
+

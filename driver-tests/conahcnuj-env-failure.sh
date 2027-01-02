@@ -12,15 +12,15 @@
 # conahcnuj-bugreport.sh):
 #
 #   1. two providers, both dead (every round environment-fails) -> the second
-#      model of each provider is skipped, the run files a bug report whose log
-#      carries the environment diagnosis and whose body says the environment
-#      was at fault, not the driver
+#      model of each provider is skipped, the run ends with an environment
+#      diagnosis but files NO bug report (the environment, not the driver, is
+#      at fault)
 #   2. a provider whose model fails for a non-environment reason -> that
 #      provider is NOT dropped and no environment diagnosis is printed
 #   3. a provider whose account quota/billing is exhausted (#276) -> the rest
 #      of that provider is skipped like a dead one, and a run where every
 #      round died environmentally or on quota still names the environment
-#      (now including quota/billing) instead of blaming a driver bug
+#      (now including quota/billing) and files no bug report
 #
 # No secrets, no network.
 set -euo pipefail
@@ -84,9 +84,11 @@ grep -q "Skipping envdown/b: provider envdown already failed on an environment e
 grep -q "Skipping netdown/d: provider netdown already failed on an environment error" "${LOG1}" || { echo "FAIL: netdown/d was not skipped"; exit 1; }
 grep -q "partial change from envdown/b" "${WORK}/conahcnuj.mock" && { echo "FAIL: envdown/b ran despite its dead provider"; exit 1; }
 grep -q "partial change from netdown/d" "${WORK}/conahcnuj.mock" && { echo "FAIL: netdown/d ran despite its dead provider"; exit 1; }
-# The run names the environment instead of blaming a driver defect.
+# The run names the environment instead of blaming a driver defect, and does
+# not file a bug report: the failure is the environment, not the driver.
 grep -q "every model round died on an environment error" "${LOG1}" || { echo "FAIL: no environment diagnosis in the log"; exit 1; }
-grep -q "Bug report issue #25 created" "${LOG1}" || { echo "FAIL: no bug report was filed"; exit 1; }
+grep -q "Environment/quota unavailable (exit 1); not filing a bug report" "${LOG1}" || { echo "FAIL: environment-down run filed or attempted a bug report"; exit 1; }
+grep -q "Bug report issue #25 created" "${LOG1}" && { echo "FAIL: environment-down run filed a bug report"; exit 1; }
 
 LOG2="${ROOT}/run2.log"
 RC2=0
@@ -140,11 +142,15 @@ grep -q "partial change from billed/b" "${WORK}/conahcnuj.mock" && { echo "FAIL:
 grep -q "Model poor/c failed before completing the work: environment error" "${LOG3}" || { echo "FAIL: poor/c was not reported as an environment failure"; exit 1; }
 grep -q "every model round died on an environment error (provider unreachable, credentials rejected, or quota/billing exhausted" "${LOG3}" || { echo "FAIL: no widened environment diagnosis in the log"; exit 1; }
 grep -q "re-run it once its providers are usable again" "${LOG3}" || { echo "FAIL: the re-run advice was not widened past reachability"; exit 1; }
-grep -q "Bug report issue #25 created" "${LOG3}" || { echo "FAIL: no bug report was filed"; exit 1; }
+grep -q "Environment/quota unavailable (exit 1); not filing a bug report" "${LOG3}" || { echo "FAIL: environment/quota run filed or attempted a bug report"; exit 1; }
+grep -q "Bug report issue #25 created" "${LOG3}" && { echo "FAIL: environment/quota run filed a bug report"; exit 1; }
 
 # ---------------------------------------------------------------------------
-# Unit: the bug report words the failure as the environment (or not) based on
-# ENVIRONMENT_DOWN. Capture the body through a stubbed gh_api_create_issue.
+# Unit: an environment/quota-down run is not reported as a driver bug.
+# Capture the report through a stubbed gh_api_create_issue: it must NOT be
+# called when ENVIRONMENT_DOWN=1, and the log must say why. The body wording
+# is still exercised directly via report_bug_body() for the non-environment
+# (generic defect) case.
 # ---------------------------------------------------------------------------
 export CONAHCNUJ_IMPORT=1
 # shellcheck source=bin/conahcnuj.sh
@@ -155,19 +161,27 @@ gh_api_create_issue() {
 }
 
 (
+  rm -f "${ROOT}/captured-env.txt"
   ENVIRONMENT_DOWN=1
   RUN_LOG_FILE="$(mktemp)"
   printf '%s\n' "ERROR: every model round died on an environment error (provider unreachable or credentials rejected; providers given up on: envdown netdown)." > "${RUN_LOG_FILE}"
   BUG_REPORT_INPUT="14"
   BUG_REPORTED="0"
-  report_bug_on_exit "1"
+  report_bug_on_exit "1" >"${ROOT}/env-exit.out" 2>&1
 )
-grep -q "stopped early on issue #14: every model round died on an environment error" "${ROOT}/captured-env.txt" || { echo "FAIL: environment opener missing from the bug report"; exit 1; }
-grep -q "quota/billing exhausted" "${ROOT}/captured-env.txt" || { echo "FAIL: environment opener does not name quota/billing exhaustion"; exit 1; }
-grep -q "Nothing in the log below points at a driver defect" "${ROOT}/captured-env.txt" || { echo "FAIL: environment closing missing from the bug report"; exit 1; }
-grep -q "the driver bug can be fixed" "${ROOT}/captured-env.txt" && { echo "FAIL: the environment report still blames a driver bug"; exit 1; }
+[[ ! -f "${ROOT}/captured-env.txt" ]] || { echo "FAIL: environment-down run filed a bug report"; exit 1; }
+grep -q "Environment/quota unavailable (exit 1); not filing a bug report" "${ROOT}/env-exit.out" || { echo "FAIL: environment-down run did not explain why no report was filed"; exit 1; }
+
+# The report body wording still distinguishes environment from driver defect.
+ENVIRONMENT_DOWN=1
+BODY_ENV="$(report_bug_body 1 "conahcnuj" "conahcnuj" "14" "b" "deadbeef")"
+grep -q "stopped early on issue #14: every model round died on an environment error" <<<"${BODY_ENV}" || { echo "FAIL: environment opener missing from the bug report body"; exit 1; }
+grep -q "quota/billing exhausted" <<<"${BODY_ENV}" || { echo "FAIL: environment opener does not name quota/billing exhaustion"; exit 1; }
+grep -q "Nothing in the log below points at a driver defect" <<<"${BODY_ENV}" || { echo "FAIL: environment closing missing from the bug report body"; exit 1; }
+grep -q "the driver bug can be fixed" <<<"${BODY_ENV}" && { echo "FAIL: the environment report body still blames a driver bug"; exit 1; }
 
 (
+  rm -f "${ROOT}/captured-env.txt"
   ENVIRONMENT_DOWN=0
   RUN_LOG_FILE="$(mktemp)"
   printf '%s\n' "ERROR: could not implement issue #14 with any available model." > "${RUN_LOG_FILE}"

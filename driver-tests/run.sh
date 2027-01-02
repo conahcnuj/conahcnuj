@@ -95,6 +95,12 @@ echo "Running: conahcnuj-no-change-needed.sh"
 bash "${HERE}/conahcnuj-no-change-needed.sh"
 echo "PASS: conahcnuj-no-change-needed.sh"
 
+# Regression test for issue #1130: a stale local origin/<default_branch> ref
+# must not turn a clean no-op round into "produced no complete work" / exit 1.
+echo "Running: conahcnuj-no-change-needed-stale-base.sh"
+bash "${HERE}/conahcnuj-no-change-needed-stale-base.sh"
+echo "PASS: conahcnuj-no-change-needed-stale-base.sh"
+
 # Regression test for issue #1128: a chain of cancelled input, a geo-blocked
 # model and quota exhaustion must be diagnosed as an environment failure, not
 # a driver bug.
@@ -107,5 +113,22 @@ echo "PASS: conahcnuj-unusable-model-chain.sh"
 echo "Running: conahcnuj-stuck-loop.sh"
 bash "${HERE}/conahcnuj-stuck-loop.sh"
 echo "PASS: conahcnuj-stuck-loop.sh"
+
+# Regression test for issue #1144: when earlier rate-limit or unclassified
+# rounds happen on a provider that then exhausts its quota (leaving no other
+# provider with untried models), the run must be diagnosed as an
+# environment/quota exhaustion rather than a driver bug.
+echo "Running: conahcnuj-exhausted-provider-pool.sh"
+bash "${HERE}/conahcnuj-exhausted-provider-pool.sh"
+echo "PASS: conahcnuj-exhausted-provider-pool.sh"
+
+# Regression test for issue #1158: a model calling Web Search must not trip
+# opencode's non-interactive provider-selection form (which cancels the input
+# request and fails the whole round after real work is done). Rounds get
+# websearch.provider=random via child-scoped OPENCODE_CONFIG_CONTENT without
+# growing the agent's prompt.
+echo "Running: opencode-websearch-config.sh"
+bash "${HERE}/opencode-websearch-config.sh"
+echo "PASS: opencode-websearch-config.sh"
 
 echo "All tests passed"
