@@ -108,11 +108,12 @@ echo "Running: conahcnuj-unusable-model-chain.sh"
 bash "${HERE}/conahcnuj-unusable-model-chain.sh"
 echo "PASS: conahcnuj-unusable-model-chain.sh"
 
-# Regression test for issue #1136: tell the agent how to end its --auto
-# session (a final message without tool calls) instead of detecting loops.
-echo "Running: finish-instruction.sh"
-bash "${HERE}/finish-instruction.sh"
-echo "PASS: finish-instruction.sh"
+# Regression test for issue #1136: rounds end by instruction (a final message
+# without tool calls reaches the agent and lets the round finish naturally),
+# not by a loop detector killing rounds that repeat `true`.
+echo "Running: finish-round-behavior.sh"
+bash "${HERE}/finish-round-behavior.sh"
+echo "PASS: finish-round-behavior.sh"
 
 # Regression test for issue #1144: when earlier rate-limit or unclassified
 # rounds happen on a provider that then exhausts its quota (leaving no other
